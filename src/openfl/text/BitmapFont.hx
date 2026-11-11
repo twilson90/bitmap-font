@@ -39,7 +39,7 @@ class BitmapFont {
 	public var minOffsetX:Int = 0;
 	public var spaceWidth:Int = 0;
 	public var bitmap:BitmapData;
-	public var glyphs:Map<Int, BitmapFontGlyphFrame>;
+	public var glyphs:Map<Int, BitmapFontGlyph>;
 	public var tileset:Tileset;
 
 	private var kernings:Map<Int, Int> = new Map<Int, Int>();
@@ -145,7 +145,7 @@ class BitmapFont {
 		this.bitmap = bitmap;
 		this.fontName = name;
 		tileset = new Tileset(bitmap);
-		glyphs = new Map<Int, BitmapFontGlyphFrame>();
+		glyphs = new Map<Int, BitmapFontGlyph>();
 		set(name, this);
 	}
 
@@ -223,9 +223,7 @@ class BitmapFont {
 			glyph = null;
 			charCode = -1;
 
-			if (char.has.letter) {
-				glyph = char.att.letter;
-			} else if (char.has.id) {
+			if (char.has.id) {
 				charCode = Std.parseInt(char.att.id);
 			}
 
@@ -246,7 +244,7 @@ class BitmapFont {
 				charCode = glyph.charCodeAt(0);
 			}
 
-			font.addGlyphFrame(charCode, frame, xOffset, yOffset, xAdvance);
+			font.__addGlyph(charCode, frame, xOffset, yOffset, xAdvance);
 
 			if (charCode == spaceCode) {
 				font.spaceWidth = xAdvance;
@@ -326,7 +324,7 @@ class BitmapFont {
 
 					xAdvance = gw;
 
-					font.addGlyphFrame(charCode, rect, 0, 0, xAdvance);
+					font.__addGlyph(charCode, rect, 0, 0, xAdvance);
 
 					if (charCode == spaceCode) {
 						font.spaceWidth = xAdvance;
@@ -454,7 +452,7 @@ class BitmapFont {
 		for (j in 0...(numRows)) {
 			for (i in 0...(numCols)) {
 				charRect = new Rectangle(startX + i * spacedWidth, startY + j * spacedHeight, charWidth, charHeight);
-				font.addGlyphFrame(letters.charCodeAt(letterIndex), charRect, 0, 0, xAdvance);
+				font.__addGlyph(letters.charCodeAt(letterIndex), charRect, 0, 0, xAdvance);
 
 				letterIndex++;
 
@@ -476,22 +474,33 @@ class BitmapFont {
 	 * @param	offsetX			Y offset before rendering this glyph.
 	 * @param	xAdvance		How much cursor will jump after this glyph.
 	 */
-	private function addGlyphFrame(charCode:Int, frame:Rectangle, offsetX:Int = 0, offsetY:Int = 0, xAdvance:Int = 0):Void {
+	private function __addGlyph(charCode:Int, frame:Rectangle, offsetX:Int = 0, offsetY:Int = 0, xAdvance:Int = 0):BitmapFontGlyph {
 		if (frame.width == 0 || frame.height == 0 || glyphs.get(charCode) != null)
-			return;
+			return null;
 
-		var glyphFrame:BitmapFontGlyphFrame = new BitmapFontGlyphFrame(this);
-		glyphFrame.charCode = charCode;
-		glyphFrame.xoffset = offsetX;
-		glyphFrame.yoffset = offsetY;
-		glyphFrame.xadvance = xAdvance;
-		glyphFrame.rect = frame;
-		glyphFrame.tileID = tileset.addRect(frame);
-		glyphs.set(charCode, glyphFrame);
+		var glyph = new BitmapFontGlyph();
+		glyph.charCode = charCode;
+		glyph.xoffset = offsetX;
+		glyph.yoffset = offsetY;
+		glyph.xadvance = xAdvance;
+		glyph.rect = frame;
+		glyph.tileID = tileset.addRect(frame);
+		glyphs.set(charCode, glyph);
+		return glyph;
 	}
 
 	public function getKerning(first:Int, second:Int):Int {
 		var key = makeKey(first, second);
 		return kernings.exists(key) ? kernings.get(key) : 0;
+	}
+
+	public function getGlyph(code:Int):BitmapFontGlyph {
+		var g = glyphs.get(code);
+		if (g != null)
+			return g;
+		if (code == BitmapFont.spaceCode || code == BitmapFont.tabCode || code == BitmapFont.newLineCode)
+			return null;
+		g = glyphs.get("□".code);
+		return g;
 	}
 }

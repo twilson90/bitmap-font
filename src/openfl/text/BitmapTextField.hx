@@ -6,6 +6,7 @@ import openfl.display.Sprite;
 import openfl.display.Tile;
 import openfl.display.Tilemap;
 import openfl.events.RenderEvent;
+import openfl.events.Event;
 import openfl.geom.ColorTransform;
 import openfl.geom.Matrix;
 import openfl.geom.Rectangle;
@@ -26,26 +27,27 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 	private var __lines:Array<BitmapTextFieldLine> = [];
 	private var __lineWidths:Array<Float> = [];
+	private var __lineVisualWidths:Array<Float> = [];
 	private var __fieldWidth:Float = 100.0;
 	private var __fieldHeight:Float = 100.0;
 	private var __textWidth:Float = 0.0;
 	private var __textHeight:Float = 0.0;
+	private var __inkWidth:Float = 100.0;
+	private var __inkHeight:Float = 100.0;
 	private var __numLines:Int = 0;
 	private var __layoutDirty:Bool = true;
 	private var __graphicsDirty:Bool = true;
 	private var __tilemapDirty:Bool = true;
 
-	// one tilemap per format, plus the font we built it against
+	// one tilemap per format reference (each range format is a distinct clone)
 	private var __tilemaps:Map<BitmapTextFormat, Tilemap> = new Map();
 	private var __tilemapFonts:Map<BitmapTextFormat, BitmapFont> = new Map();
 
-	private var __formatListener:Void->Void;
-	private var __spans:Array<BitmapTextSpan> = [];
+	// sorted, non-overlapping [start, end) ranges
+	private var __textFormatRanges:Array<BitmapTextFormatRange> = [];
 
-	public var format(default, set):BitmapTextFormat;
-	public var spans(default, set):Array<BitmapTextSpan>;
+	public var defaultTextFormat(default, set):BitmapTextFormat;
 
-	// container / layout (unchanged)
 	public var text(default, set):String = "";
 	public var wrap(default, set):BitmapTextFieldWrapMode = NONE;
 	public var autoSizeH(default, set):Bool = false;
@@ -65,128 +67,159 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	public var tabWidth(get, null):Float;
 	public var paddingAndBorder(get, null):Float;
 
-	public function new(?format:BitmapTextFormat, text:String = "", pixelSnapping:PixelSnapping = AUTO) {
+	public function new(?format:BitmapTextFormat, text:String = "", pixelSnapping:PixelSnapping = NEVER) {
 		super();
-		__formatListener = __onFormatChange;
-		this.format = format ?? BitmapTextFormat.__default;
+		this.defaultTextFormat = format ?? BitmapTextFormat.__default;
 		this.text = text;
 		this.pixelSnapping = pixelSnapping;
 		#if flash
-		FlashRenderer.register(this);
-		#else
-		addEventListener(RenderEvent.RENDER_OPENGL, __onRender);
-		__customRenderClear = false;
+		addEventListener(Event.ADDED_TO_STAGE, __onAddedToStage);
+		removeEventListener(Event.REMOVED_FROM_STAGE, __onRemovedFromStage);
 		#end
 	}
 
-	override private function __cleanup():Void {
-		super.__cleanup();
-		if (format != null)
-			format.__unsubscribe(__formatListener);
-		for (s in __spans)
-			if (s.format != null)
-				s.format.__unsubscribe(__formatListener);
+	#if flash
+	private function __onAddedToStage(event:Event):Void {
+		FlashRenderer.register(this);
+	}
+
+	private function __onRemovedFromStage(event:Event):Void {
 		for (k in __tilemaps.keys()) {
 			#if flash FlashRenderer.unregister(__tilemaps.get(k)); #end
 		}
-		#if flash
 		FlashRenderer.unregister(this);
-		#else
-		removeEventListener(RenderEvent.RENDER_OPENGL, __onRender);
-		#end
 	}
+	#end
 
-	// ---- format plumbing ----------------------------------------------------
-	private function set_format(value:BitmapTextFormat):BitmapTextFormat {
+	// ---- format -------------------------------------------------------------
+
+	/**
+	 * Assign the field default format. The supplied value is cloned, so later
+	 * mutation of the caller's object has no effect on this field. To mutate
+	 * the field's format, grab a local, edit, then reassign:
+	 *
+	 *     var f = field.format;
+	 *     f.size = 24;
+	 *     field.format = f;
+	 */
+	private function set_defaultTextFormat(value:BitmapTextFormat):BitmapTextFormat {
 		if (value == null)
 			value = new BitmapTextFormat();
-		if (format != value) {
-			if (format != null)
-				format.__unsubscribe(__formatListener);
-			format = value;
-			format.__subscribe(__formatListener);
-			__layoutDirty = true;
-			__tilemapDirty = true;
+		var clone = value.clone();
+		defaultTextFormat = clone;
+		__layoutDirty = true;
+		__tilemapDirty = true;
+		return clone;
+	}
+
+	// ---- text format ranges -------------------------------------------------
+
+	/** Binary search over sorted, non-overlapping ranges. Falls through to the field default. */
+	private function __formatAt(index:Int):BitmapTextFormat {
+		var lo = 0;
+		var hi = __textFormatRanges.length - 1;
+		while (lo <= hi) {
+			var mid = (lo + hi) >> 1;
+			var r = __textFormatRanges[mid];
+			if (index < r.start) {
+				hi = mid - 1;
+			} else if (index >= r.end) {
+				lo = mid + 1;
+			} else {
+				return r.format;
+			}
 		}
-		return value;
-	}
-
-	private function __onFormatChange():Void {
-		__layoutDirty = true;
-		__tilemapDirty = true;
-	}
-
-	// ---- spans --------------------------------------------------------------
-	private function set_spans(value:Array<BitmapTextSpan>):Array<BitmapTextSpan> {
-		for (s in __spans)
-			s.__onChange = null;
-		__spans = (value != null) ? value : [];
-		for (s in __spans)
-			s.__onChange = __onSpanChange;
-		__rewireFormatSubscriptions();
-		__layoutDirty = true;
-		__tilemapDirty = true;
-		return __spans;
-	}
-
-	public function addSpan(start:Int, end:Int, spanFormat:BitmapTextFormat):BitmapTextSpan {
-		var span = new BitmapTextSpan(start, end, spanFormat, __onSpanChange);
-		__spans.push(span);
-		__rewireFormatSubscriptions();
-		__layoutDirty = true;
-		__tilemapDirty = true;
-		return span;
-	}
-
-	public function removeSpan(span:BitmapTextSpan):Void {
-		if (__spans.remove(span)) {
-			span.__onChange = null;
-			__rewireFormatSubscriptions();
-			__layoutDirty = true;
-			__tilemapDirty = true;
-		}
-	}
-
-	public function clearSpans():Void {
-		for (s in __spans)
-			s.__onChange = null;
-		__spans = [];
-		__rewireFormatSubscriptions();
-		__layoutDirty = true;
-		__tilemapDirty = true;
-	}
-
-	private function __onSpanChange():Void {
-		__rewireFormatSubscriptions();
-		__layoutDirty = true;
-		__tilemapDirty = true;
-	}
-
-	private function __rewireFormatSubscriptions():Void {
-		if (format != null)
-			format.__unsubscribe(__formatListener);
-		for (s in __spans)
-			if (s.format != null)
-				s.format.__unsubscribe(__formatListener);
-		if (format != null)
-			format.__subscribe(__formatListener);
-		for (s in __spans)
-			if (s.format != null)
-				s.format.__subscribe(__formatListener);
+		return defaultTextFormat;
 	}
 
 	/**
-	 * Later spans override earlier ones (CSS cascade). Out-of-range indices
-	 * fall through to the default format.
+	 * Apply a format to a range of the current text.
+	 *
+	 * Flash semantics:
+	 *   - both indices -1 -> the entire field
+	 *   - one index       -> the single character at that index
+	 *   - both indices    -> inclusive range [beginIndex, endIndex]
+	 *
+	 * Overlapping existing ranges are truncated or split; the new range's
+	 * format is cloned so external mutation cannot pollute the field.
 	 */
-	private function __formatAt(index:Int):BitmapTextFormat {
-		var i = __spans.length;
-		while (--i >= 0) {
-			var s = __spans[i];
-			if (index >= s.start && index < s.end)
-				return s.format;
+	public function setTextFormat(value:BitmapTextFormat, beginIndex:Int = -1, endIndex:Int = -1):Void {
+		if (value == null)
+			value = new BitmapTextFormat();
+
+		// Whole field: swap the default and drop all overrides.
+		if (beginIndex < 0 && endIndex < 0) {
+			__textFormatRanges = [];
+			this.defaultTextFormat = value; // set_format clones
+			return;
 		}
-		return format;
+
+		var len = text.length;
+		if (beginIndex < 0)
+			beginIndex = endIndex;
+		else if (endIndex < 0)
+			endIndex = beginIndex;
+		if (beginIndex > endIndex) {
+			var t = beginIndex;
+			beginIndex = endIndex;
+			endIndex = t;
+		}
+		if (beginIndex < 0)
+			beginIndex = 0;
+		if (endIndex >= len)
+			endIndex = len - 1;
+		if (beginIndex > endIndex)
+			return; // empty text, empty range, fully out of bounds
+
+		var fmt = value.clone();
+		var a = beginIndex;
+		var b = endIndex + 1; // half-open
+
+		// Truncate / split any ranges that overlap [a, b).
+		var next:Array<BitmapTextFormatRange> = [];
+		for (r in __textFormatRanges) {
+			if (r.end <= a || r.start >= b) {
+				next.push(r);
+			} else {
+				if (r.start < a)
+					next.push(new BitmapTextFormatRange(r.format, r.start, a));
+				if (r.end > b)
+					next.push(new BitmapTextFormatRange(r.format, b, r.end));
+			}
+		}
+		next.push(new BitmapTextFormatRange(fmt, a, b));
+		next.sort(function(x, y) return x.start - y.start);
+		__textFormatRanges = next;
+
+		__layoutDirty = true;
+		__tilemapDirty = true;
+	}
+
+	/**
+	 * Return a copy of the effective format at the given position. Flash-style
+	 * inclusive range; when only beginIndex is supplied, queries that char.
+	 * Mutating the returned format has no effect on the field.
+	 */
+	public function getTextFormat(beginIndex:Int = -1, endIndex:Int = -1):BitmapTextFormat {
+		var len = text.length;
+
+		if (beginIndex < 0 && endIndex < 0) {
+			return (len > 0 ? __formatAt(0) : defaultTextFormat).clone();
+		}
+
+		if (beginIndex < 0)
+			beginIndex = endIndex;
+		else if (endIndex < 0)
+			endIndex = beginIndex;
+		if (beginIndex > endIndex) {
+			var t = beginIndex;
+			beginIndex = endIndex;
+			endIndex = t;
+		}
+		if (beginIndex < 0 || beginIndex >= len)
+			return defaultTextFormat.clone();
+
+		return __formatAt(beginIndex).clone();
 	}
 
 	// ---- layout -------------------------------------------------------------
@@ -196,14 +229,18 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 		__lines = [];
 		__lineWidths = [];
+		__lineVisualWidths = [];
 
 		var maxWidth = autoSizeH ? Math.POSITIVE_INFINITY : (__fieldWidth - 2 * paddingAndBorder);
 
 		var curLine = new BitmapTextFieldLine();
 		var lineWidth = 0.0;
+		var lineVisualWidth = 0.0; // <-- ADDED
+
 		var lastBreakIndex = -1;
 		var lastBreakWidth = 0.0;
 		var lastBreakLineLen = 0;
+		var lastBreakVisualWidth = 0.0; // <-- ADDED
 
 		var len = text.length;
 		var i = 0;
@@ -216,38 +253,51 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		var isBreakable:Bool;
 		var nextWidth:Float;
 		var kerning:Float;
+		var glyph:BitmapFontGlyph;
 
 		while (i < len) {
 			charCode = text.charCodeAt(i);
 			fmt = __formatAt(i);
 			isWhiteSpace = false;
+			glyph = fmt.font.getGlyph(charCode);
 
 			switch (charCode) {
 				case BitmapFont.newLineCode:
-					__pushLine(curLine, lineWidth);
+					__pushLine(curLine, lineWidth, lineVisualWidth);
 					curLine = new BitmapTextFieldLine();
 					lineWidth = 0.0;
+					lineVisualWidth = 0.0;
 					lastBreakIndex = -1;
+					lastBreakLineLen = 0;
 					prevCharCode = -1;
 					prevFmt = null;
 					i++;
 					continue;
 				case BitmapFont.spaceCode:
 					isWhiteSpace = true;
-					charWidth = fmt.font.spaceWidth * fmt.size;
+					charWidth = fmt.font.spaceWidth * fmt.emScale;
 				case BitmapFont.tabCode:
 					isWhiteSpace = true;
-					charWidth = fmt.font.spaceWidth * fmt.numSpacesInTab * fmt.size;
+					charWidth = fmt.font.spaceWidth * fmt.numSpacesInTab * fmt.emScale;
 				default:
-					charWidth = fmt.font.glyphs.exists(charCode) ? fmt.font.glyphs.get(charCode).xadvance * fmt.size : 0.0;
+					charWidth = glyph != null ? glyph.xadvance * fmt.emScale : 0.0;
 			}
 
 			kerning = 0.0;
 			if (prevCharCode >= 0 && prevFmt != null && fmt.kerning && prevFmt.font == fmt.font) {
-				kerning = fmt.font.getKerning(prevCharCode, charCode) * fmt.size;
+				kerning = fmt.font.getKerning(prevCharCode, charCode) * fmt.emScale;
 			}
 
-			nextWidth = lineWidth + charWidth + fmt.letterSpacing * fmt.size + kerning;
+			nextWidth = lineWidth + charWidth + fmt.letterSpacing * fmt.emScale + kerning;
+
+			// Track visual width (overhang)
+			if (nextWidth > lineVisualWidth)
+				lineVisualWidth = nextWidth;
+			if (!isWhiteSpace && glyph != null) {
+				var visualRight = lineWidth + (glyph.xoffset + glyph.width) * fmt.emScale;
+				if (visualRight > lineVisualWidth)
+					lineVisualWidth = visualRight;
+			}
 
 			var needsBreak = nextWidth > maxWidth;
 			isBreakable = false;
@@ -264,49 +314,47 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			if (isBreakable) {
 				lastBreakIndex = i;
 				lastBreakWidth = lineWidth;
-				lastBreakLineLen = curLine.length();
+				lastBreakLineLen = curLine.length;
+				lastBreakVisualWidth = lineVisualWidth;
 			}
 
 			if (needsBreak) {
-				if (lastBreakLineLen == 0) {
-					// No usable break point recorded since the last wrap (WORD wrap
-					// with no whitespace yet, or CHAR wrap where the breakable char
-					// is the overflowing one). Must force progress or we loop on
-					// i = lastBreakIndex + 1 = 0 forever.
-					if (curLine.length() == 0) {
-						// Current char alone exceeds maxWidth — force-emit it as
-						// its own line so we can advance past it.
+				if (lastBreakIndex < 0) {
+					// No usable break point since the last wrap.
+					if (curLine.length == 0) {
+						// Current char alone exceeds maxWidth — force-emit it.
 						curLine.add(charCode, fmt);
-						__pushLine(curLine, nextWidth);
+						__pushLine(curLine, nextWidth, lineVisualWidth);
 						curLine = new BitmapTextFieldLine();
 						lineWidth = 0.0;
+						lineVisualWidth = 0.0;
 						i++;
 						prevCharCode = -1;
 						prevFmt = null;
 					} else {
-						// We have buffered content but no break point — flush what
-						// we have and retry the current char on the new line.
-						__pushLine(curLine, lineWidth);
+						// Buffered content but no break point — flush and retry.
+						__pushLine(curLine, lineWidth, lineVisualWidth);
 						curLine = new BitmapTextFieldLine();
 						lineWidth = 0.0;
-						lastBreakIndex = -1;
+						lineVisualWidth = 0.0;
 						prevCharCode = -1;
 						prevFmt = null;
-						// i intentionally unchanged — retry this char
 					}
 					continue;
 				}
 
-				// Normal break at the recorded break point
+				// Normal break at the recorded break point.
 				var trimmed = new BitmapTextFieldLine();
 				for (j in 0...lastBreakLineLen)
 					trimmed.add(curLine.codes[j], curLine.formats[j]);
-				__pushLine(trimmed, lastBreakWidth);
+				__pushLine(trimmed, lastBreakWidth, lastBreakVisualWidth);
 
 				curLine = new BitmapTextFieldLine();
 				lineWidth = 0.0;
-				i = lastBreakIndex + 1;
+				lineVisualWidth = 0.0;
+				i = (wrap == CHAR) ? lastBreakIndex : lastBreakIndex + 1;
 				lastBreakIndex = -1;
+				lastBreakLineLen = 0;
 				prevCharCode = -1;
 				prevFmt = null;
 				continue;
@@ -319,30 +367,52 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			prevFmt = fmt;
 		}
 
-		if (curLine.length() > 0)
-			__pushLine(curLine, lineWidth);
+		if (curLine.length > 0)
+			__pushLine(curLine, lineWidth, lineVisualWidth);
 
 		__numLines = __lines.length;
 		__textWidth = 0.0;
 		var totalHeight = 0.0;
 		for (i in 0...__numLines) {
 			var line = __lines[i];
-			if (__lineWidths[i] > __textWidth)
-				__textWidth = __lineWidths[i];
+			var lineFmt = (line.formats.length > 0) ? line.formats[0] : defaultTextFormat;
+
+			// Calculate the actual visual width including the left overhang offset
+			var ox = Math.abs(lineFmt.font.minOffsetX) * lineFmt.emScale;
+			var visualWidth = ox + __lineVisualWidths[i];
+
+			if (visualWidth > __textWidth)
+				__textWidth = visualWidth;
+
 			var lh = 0.0;
 			for (j in 0...line.formats.length) {
 				var f = line.formats[j];
-				var h = f.font.lineHeight * f.size;
+				var code = line.codes[j];
+				var glyph = f.font.getGlyph(code);
+
+				var h = f.font.lineHeight * f.emScale;
 				if (h > lh)
 					lh = h;
+
+				if (glyph != null) {
+					var glyphBottom = (glyph.yoffset + glyph.height) * f.emScale;
+					if (glyphBottom > lh)
+						lh = glyphBottom;
+					// var glyphTop = glyph.yoffset * f.emScale;
+					// if (glyphTop < 0)
+					// 	lh += Math.abs(glyphTop);
+				}
 			}
+
 			if (lh <= 0)
-				lh = format.font.lineHeight * format.size;
+				lh = defaultTextFormat.font.lineHeight * defaultTextFormat.emScale;
+
 			line.height = lh;
 			totalHeight += lh;
 			if (i < __numLines - 1)
-				totalHeight += format.lineSpacing;
+				totalHeight += defaultTextFormat.lineSpacing;
 		}
+
 		__textHeight = totalHeight;
 
 		var p = paddingAndBorder;
@@ -355,14 +425,95 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			__graphicsDirty = true;
 		}
 
-		__tilemapDirty = true;
+		__inkWidth = __fieldWidth;
+		__inkHeight = __fieldHeight;
+
+		if (__numLines > 0) {
+			var firstFmt = (__lines[0].formats.length > 0) ? __lines[0].formats[0] : defaultTextFormat;
+			var oy:Float;
+			switch (firstFmt.alignV) {
+				case MIDDLE:
+					oy = (__fieldHeight - __textHeight) / 2;
+				case BOTTOM:
+					oy = __fieldHeight - __textHeight - p;
+				default:
+					oy = p;
+			}
+
+			for (i in 0...__numLines) {
+				var line = __lines[i];
+				var lineWidth = __lineWidths[i];
+				var lineFmt = (line.formats.length > 0) ? line.formats[0] : defaultTextFormat;
+
+				var ox:Float;
+				switch (line.alignH) {
+					case CENTER:
+						ox = (__fieldWidth - lineWidth) / 2;
+					case RIGHT:
+						ox = __fieldWidth - lineWidth - p;
+					default:
+						ox = p + Math.abs(lineFmt.font.minOffsetX) * lineFmt.emScale;
+				}
+
+				var cx = ox;
+				var cy = oy;
+				var prevCharCode = -1;
+				var prevFmt:BitmapTextFormat = null;
+
+				for (j in 0...line.length) {
+					var code = line.codes[j];
+					var fmt = line.formats[j];
+
+					var k = 0.0;
+					if (prevCharCode >= 0 && prevFmt != null && fmt.kerning && prevFmt.font == fmt.font)
+						k = fmt.font.getKerning(prevCharCode, code) * fmt.emScale;
+
+					var tileX = cx;
+					var tileY = cy;
+
+					var glyph = fmt.font.getGlyph(code);
+					if (glyph != null) {
+						tileX += glyph.xoffset * fmt.emScale;
+						tileY += glyph.yoffset * fmt.emScale;
+						__inkWidth = Math.max(__inkWidth, tileX + glyph.width * fmt.emScale);
+						__inkHeight = Math.max(__inkHeight, tileY + glyph.height * fmt.emScale);
+						cx += glyph.xadvance * fmt.emScale;
+					} else {
+						// Spaces and tabs
+						switch (code) {
+							case BitmapFont.spaceCode:
+								cx += fmt.font.spaceWidth * fmt.emScale;
+							case BitmapFont.tabCode:
+								cx += fmt.font.spaceWidth * fmt.numSpacesInTab * fmt.emScale;
+						}
+					}
+
+					cx += fmt.letterSpacing * fmt.emScale;
+					cx += k;
+
+					// Store the exact positions for __updateTilemap
+					line.xs.push(tileX);
+					line.ys.push(tileY);
+
+					prevCharCode = code;
+					prevFmt = fmt;
+				}
+
+				oy += line.height + lineFmt.lineSpacing;
+			}
+		}
+
 		__layoutDirty = false;
 	}
 
-	private function __pushLine(line:BitmapTextFieldLine, width:Float):Void {
-		line.alignH = (line.formats.length > 0) ? line.formats[0].alignH : format.alignH;
+	private function __pushLine(line:BitmapTextFieldLine, width:Float, visualWidth:Float):Void {
+		line.alignH = (line.formats.length > 0) ? line.formats[0].alignH : defaultTextFormat.alignH;
 		__lines.push(line);
 		__lineWidths.push(width);
+		__lineVisualWidths.push(visualWidth);
+		if (__lineWidths.length > 999) {
+			throw "BitmapTextField: too many lines";
+		}
 	}
 
 	// ---- graphics -----------------------------------------------------------
@@ -385,19 +536,16 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		if (!__tilemapDirty)
 			return;
 
-		var w = Math.ceil(__fieldWidth);
-		var h = Math.ceil(__fieldHeight);
+		var tw = Math.ceil(__inkWidth) + 1;
+		var th = Math.ceil(__inkHeight) + 1;
 
-		// Collect formats actually referenced by current text
 		var usedFormats:Array<BitmapTextFormat> = [];
-		for (line in __lines) {
-			for (fmt in line.formats) {
+		for (line in __lines)
+			for (fmt in line.formats)
 				if (usedFormats.indexOf(fmt) == -1)
 					usedFormats.push(fmt);
-			}
-		}
 
-		// Drop tilemaps for formats no longer in use
+		// Drop tilemaps for formats no longer in use.
 		var toRemove:Array<BitmapTextFormat> = [];
 		for (k in __tilemaps.keys())
 			if (usedFormats.indexOf(k) == -1)
@@ -410,18 +558,17 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			__tilemapFonts.remove(k);
 		}
 
-		// Create or reuse tilemaps (recreate when the format's font changed)
+		// Create or reuse.
 		for (fmt in usedFormats) {
 			var tm = __tilemaps.get(fmt);
-			var storedFont = __tilemapFonts.get(fmt);
-			var needsRecreate = tm == null || storedFont != fmt.font;
+			var needsRecreate = tm == null || __tilemapFonts.get(fmt) != fmt.font;
 
 			if (needsRecreate) {
 				if (tm != null) {
 					removeChild(tm);
 					#if flash FlashRenderer.unregister(tm); #end
 				}
-				tm = new Tilemap(w, h, fmt.font.tileset, fmt.smoothing);
+				tm = new Tilemap(tw, th, fmt.font.tileset);
 				#if flash
 				FlashRenderer.register(tm);
 				#else
@@ -432,99 +579,42 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 				__tilemapFonts.set(fmt, fmt.font);
 			} else {
 				tm.removeTiles();
-				tm.width = w;
-				tm.height = h;
-				tm.smoothing = isDF(fmt) ? true : fmt.smoothing;
+				tm.width = tw;
+				tm.height = th;
 			}
-			tm.pixelSnapping = pixelSnapping;
-			tm.visible = false;
+			tm.pixelSnapping = NEVER;
+			tm.smoothing = __isDF(fmt) ? true : fmt.smoothing;
 		}
 
-		if (__numLines > 0) {
-			var p = paddingAndBorder;
+		// Just place the tiles using the pre-calculated coordinates
+		for (line in __lines) {
+			for (j in 0...line.length) {
+				var code = line.codes[j];
+				var fmt = line.formats[j];
+				var tm = __tilemaps.get(fmt);
+				var glyph = fmt.font.getGlyph(code);
 
-			// Field-level vertical alignment comes from the first line's
-			// first character (deterministic; documented behavior).
-			var firstFmt = (__lines[0].formats.length > 0) ? __lines[0].formats[0] : format;
-			var oy:Float;
-			switch (firstFmt.alignV) {
-				case MIDDLE:
-					oy = (__fieldHeight - __textHeight) / 2 - p;
-				case BOTTOM:
-					oy = (__fieldHeight - __textHeight) - p;
-				default:
-					oy = p;
-			}
-
-			for (li in 0...__numLines) {
-				var line = __lines[li];
-				var lineWidth = __lineWidths[li];
-				var lineFmt = (line.formats.length > 0) ? line.formats[0] : format;
-
-				var ox = Math.abs(lineFmt.font.minOffsetX) * lineFmt.size;
-				switch (line.alignH) {
-					case CENTER:
-						ox += (__fieldWidth - lineWidth) / 2 - p;
-					case RIGHT:
-						ox += (__fieldWidth - lineWidth) - p;
-					default:
-						ox += p;
+				if (glyph != null && tm != null) {
+					var tile = new Tile(glyph.tileID);
+					tile.x = line.xs[j];
+					tile.y = line.ys[j];
+					tile.scaleX = tile.scaleY = fmt.emScale;
+					tm.addTile(tile);
 				}
-
-				var cx = ox;
-				var cy = oy;
-				var prevCharCode = -1;
-				var prevFmt:BitmapTextFormat = null;
-
-				for (j in 0...line.length()) {
-					var code = line.codes[j];
-					var fmt = line.formats[j];
-					var tm = __tilemaps.get(fmt);
-
-					var k = 0.0;
-					if (prevCharCode >= 0 && prevFmt != null && fmt.kerning && prevFmt.font == fmt.font) {
-						k = fmt.font.getKerning(prevCharCode, code) * fmt.size;
-					}
-
-					switch (code) {
-						case BitmapFont.spaceCode:
-							cx += fmt.font.spaceWidth * fmt.size;
-						case BitmapFont.tabCode:
-							cx += fmt.font.spaceWidth * fmt.numSpacesInTab * fmt.size;
-						default:
-							var glyph = fmt.font.glyphs.get(code);
-							if (glyph != null && tm != null) {
-								var tile = new Tile(glyph.tileID);
-								tile.x = cx + glyph.xoffset * fmt.size;
-								tile.y = cy + glyph.yoffset * fmt.size;
-								tile.scaleX = tile.scaleY = fmt.size;
-								tm.addTile(tile);
-								tm.visible = true;
-								cx += glyph.xadvance * fmt.size;
-							}
-					}
-
-					cx += fmt.letterSpacing * fmt.size;
-					cx += k;
-
-					prevCharCode = code;
-					prevFmt = fmt;
-				}
-
-				oy += line.height + format.lineSpacing;
 			}
 		}
 
-		// Per-tilemap shader / color
+		// Per-tilemap shader / color.
 		for (fmt in usedFormats) {
 			var tm = __tilemaps.get(fmt);
-			// field-level color overrides every span/default format's color
 			var effectiveColor:Null<UInt> = (this.color != null) ? this.color : fmt.color;
 
-			if (isDF(fmt)) {
+			if (__isDF(fmt)) {
+				#if !flash
 				var shader:BitmapTextFieldShader = cast tm.shader;
 				var fillColor:ARGB = effectiveColor == null ? 0xffffffff : effectiveColor;
 				var outlineCol:ARGB = fmt.outlineColor == null ? 0xff000000 : fmt.outlineColor;
+				var glowCol:ARGB = fmt.glowColor == null ? 0x00000000 : fmt.glowColor;
 
 				shader.distanceFieldType.value = [
 					switch fmt.font.distanceFieldType {
@@ -541,11 +631,15 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 				shader.distanceRange.value = [fmt.font.distanceRange];
 				shader.fillColor.value = [fillColor.r / 255, fillColor.g / 255, fillColor.b / 255, fillColor.a / 255];
 				shader.outlineColor.value = [outlineCol.r / 255, outlineCol.g / 255, outlineCol.b / 255, outlineCol.a / 255];
-				shader.outlineWidth.value = [fmt.outlineWidth / fmt.size];
+				shader.outlineWidth.value = [fmt.outlineWidth];
+				shader.glowColor.value = [glowCol.r / 255, glowCol.g / 255, glowCol.b / 255, glowCol.a / 255];
+				shader.glowWidth.value = [fmt.glowWidth];
 				shader.weight.value = [fmt.weight];
+				#end
 			} else {
 				if (effectiveColor != null) {
 					tempColorTransform.color = effectiveColor;
+					tempColorTransform.alphaOffset = 0;
 					tempColorTransform.alphaMultiplier = ((effectiveColor >> 24) & 0xFF) / 255;
 				}
 				tm.transform.colorTransform = tempColorTransform;
@@ -586,9 +680,14 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 	// ---- container setters --------------------------------------------------
 	private function set_text(value:String):String {
-		if (value != text && value != null) {
+		if (value != null && value != text) {
 			text = value;
+			// Flash: setting text wipes per-range formatting. Call
+			// setTextFormat() afterwards to reapply.
+			if (__textFormatRanges.length > 0)
+				__textFormatRanges = [];
 			__layoutDirty = true;
+			__tilemapDirty = true;
 		}
 		return value;
 	}
@@ -661,7 +760,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	private function set_color(value:Null<UInt>):Null<UInt> {
 		if (color != value) {
 			color = value;
-			__tilemapDirty = true; // color is applied per-tilemap, not per-layout
+			__tilemapDirty = true;
 		}
 		return value;
 	}
@@ -683,21 +782,19 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	}
 
 	private inline function get_lineHeight():Float
-		return format.font.lineHeight * format.size;
+		return defaultTextFormat.font.lineHeight * defaultTextFormat.emScale;
 
 	private inline function get_tabWidth():Float
-		return format.font.spaceWidth * format.numSpacesInTab * format.size;
+		return defaultTextFormat.font.spaceWidth * defaultTextFormat.numSpacesInTab * defaultTextFormat.emScale;
 
 	private inline function get_spaceWidth():Float
-		return format.font.spaceWidth * format.size;
+		return defaultTextFormat.font.spaceWidth * defaultTextFormat.emScale;
 
 	private inline function get_paddingAndBorder():Float {
-		if (borderColor != null)
-			return padding * borderWidth;
-		return padding;
+		return padding * borderWidth;
 	}
 
-	private inline function isDF(fmt:BitmapTextFormat):Bool {
+	private inline function __isDF(fmt:BitmapTextFormat):Bool {
 		return #if flash false; #else fmt.font.distanceFieldType != NONE; #end
 	}
 
@@ -714,17 +811,19 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	@:noCompletion private override function __getOwnBounds(rect:Rectangle, matrix:Matrix, exStroke = false):Void {
 		__updateLayout();
 		var bounds = Rectangle.__pool.get();
-		bounds.setTo(0, 0, __fieldWidth, __fieldHeight);
+		// Use the true visual bounds (which are at least as large as fieldWidth)
+		bounds.setTo(0, 0, Math.max(__fieldWidth, __inkWidth), Math.max(__fieldHeight, __inkHeight));
 		if (matrix != null)
 			bounds.__transform(bounds, matrix);
 		rect.__expand(bounds.x, bounds.y, bounds.width, bounds.height);
 		Rectangle.__pool.release(bounds);
 	}
 
-	@:noCompletion private function __onRender(e:RenderEvent):Void {
+	@:noCompletion override function __enterFrame(deltaTime:Int):Void {
 		__updateLayout();
 		__updateGraphics();
 		__updateTilemap();
+		super.__enterFrame(deltaTime);
 	}
 	#end
 }
@@ -732,12 +831,15 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 @:noCompletion class BitmapTextFieldLine {
 	public var codes:Array<Int> = [];
 	public var formats:Array<BitmapTextFormat> = [];
+	public var xs:Array<Float> = [];
+	public var ys:Array<Float> = [];
 	public var height:Float = 0;
 	public var alignH:BitmapTextFieldAlignH = LEFT;
+	public var length(get, never):Int;
 
 	public function new() {}
 
-	public inline function length():Int
+	private inline function get_length():Int
 		return codes.length;
 
 	public inline function add(code:Int, fmt:BitmapTextFormat):Void {
@@ -755,29 +857,55 @@ uniform float weight;
 uniform vec4 fillColor;
 uniform vec4 outlineColor;
 uniform float outlineWidth;
+uniform vec4 glowColor;
+uniform float glowWidth;
 
 float median(vec3 rgb) {
 	return max(min(rgb.r, rgb.g), min(max(rgb.r, rgb.g), rgb.b));
 }
-		")
+vec4 pm(vec4 c) {
+	return vec4(c.rgb * c.a, c.a);
+}
+vec4 over(vec4 dst, vec4 src, float mask) {
+	src *= mask;
+	return src + dst * (1.0 - src.a);
+}
+	")
 	@:glFragmentBody("
 vec4 color = openfl_baseColor();
 
 if (distanceFieldType != 0) {
 	float sd   = median(color.rgb) - 0.5;
 	float dist = sd * distanceRange;
-	float w    = fwidth(dist);
+	float w    = max(fwidth(dist), 1e-4);
 	float base = 1.0 - weight;
-	float inner = smoothstep(base - w, base + w, dist);
-	float o = min(outlineWidth / distanceRange, 1.0);
-	float outer = smoothstep(base - w - o, base + w - o, dist);
-	float outline = outer - inner;
-	vec4 fillCol    = fillColor    * inner;
-	vec4 outlineCol = outlineColor * outline;
-	color = outlineCol + fillCol * (1.0 - outline);
+
+	float halfRange = distanceRange * 0.5;
+	float margin    = max(w, 1.0);
+	float usable    = max(halfRange - margin, 0.0);
+
+	float o = min(outlineWidth, usable);
+	float g = min(glowWidth, max(usable - o, 0.0));
+
+	// fade to nothing before reaching the clamped region
+	float fade = smoothstep(-halfRange, -halfRange + margin, dist);
+	
+	// Calculate the masks
+	float fillMask    = smoothstep(base - w, base + w, dist);
+	float outlineMask = smoothstep(base - o - w, base - o + w, dist);
+	float glowMask    = smoothstep(base - o - g - w, base - o - g + w, dist);
+	
+	// Layer them back-to-front
+	vec4 finalColor = vec4(0.0);
+	finalColor = mix(finalColor, glowColor, glowMask);
+	finalColor = mix(finalColor, outlineColor, outlineMask);
+	finalColor = mix(finalColor, fillColor, fillMask);
+	
+	color = finalColor;
 }
 
 gl_FragColor = openfl_applyColorModifier(color);
+
 	")
 	public function new() {
 		super();
@@ -785,50 +913,19 @@ gl_FragColor = openfl_applyColorModifier(color);
 }
 #end
 
-class BitmapTextSpan {
-	public var start(default, set):Int = 0;
-	public var end(default, set):Int = 0; // exclusive
-	public var format(default, set):BitmapTextFormat;
+/**
+ * A run of characters [start, end) that share a format. Ranges are kept
+ * sorted and non-overlapping by setTextFormat. The format is always a clone,
+ * never the caller's original object.
+ */
+private class BitmapTextFormatRange {
+	public var format:BitmapTextFormat;
+	public var start:Int;
+	public var end:Int;
 
-	@:noCompletion public var __onChange:Void->Void;
-
-	public function new(start:Int, end:Int, format:BitmapTextFormat, ?onChange:Void->Void) {
-		this.__onChange = onChange;
+	public function new(format:BitmapTextFormat, start:Int, end:Int) {
+		this.format = format;
 		this.start = start;
 		this.end = end;
-		this.format = format;
-	}
-
-	public inline function length():Int
-		return end - start;
-
-	public inline function contains(index:Int):Bool
-		return index >= start && index < end;
-
-	private function set_start(v:Int):Int {
-		if (start != v) {
-			start = v;
-			if (__onChange != null)
-				__onChange();
-		}
-		return v;
-	}
-
-	private function set_end(v:Int):Int {
-		if (end != v) {
-			end = v;
-			if (__onChange != null)
-				__onChange();
-		}
-		return v;
-	}
-
-	private function set_format(v:BitmapTextFormat):BitmapTextFormat {
-		if (format != v) {
-			format = v;
-			if (__onChange != null)
-				__onChange();
-		}
-		return v;
 	}
 }

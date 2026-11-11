@@ -3,13 +3,7 @@ package openfl.text;
 import flash.geom.Rectangle;
 import openfl.display.Tile;
 
-class BitmapFontGlyphFrame
-{
-	/**
-	 * Bitmap font which this glyph frame belongs to.
-	 */
-	public var parent:BitmapFont;
-
+class BitmapFontGlyph {
 	public var charCode:Int;
 
 	/**
@@ -42,29 +36,23 @@ class BitmapFontGlyphFrame
 
 	public var tile:Tile;
 
-	public function new(parent:BitmapFont)
-	{
-		this.parent = parent;
-	}
+	public function new() {}
 
-	public function dispose():Void
-	{
+	public function dispose():Void {
 		rect = null;
 	}
 
 	/**
 	 * Returns width of this glyph.
 	 */
-	public function get_width():Int
-	{
+	public function get_width():Int {
 		return Std.int(rect.width);
 	}
 
 	/**
 	 * Returns height of this glyph.
 	 */
-	public function get_height():Int
-	{
+	public function get_height():Int {
 		return Std.int(rect.height);
 	}
 }
