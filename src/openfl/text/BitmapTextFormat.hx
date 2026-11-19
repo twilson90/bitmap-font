@@ -17,10 +17,10 @@ class BitmapTextFormat {
 	public var font:BitmapFont;
 
 	/** Horizontal alignment: LEFT, CENTER or RIGHT. */
-	public var alignH:BitmapTextFieldAlignH = LEFT;
+	public var align:BitmapTextFieldAlign = LEFT;
 
 	/** Vertical alignment: TOP, MIDDLE or BOTTOM. */
-	public var alignV:BitmapTextFieldAlignV = TOP;
+	public var alignVertical:BitmapTextFieldAlignVertical = MIDDLE;
 
 	/** Text tint color, or null to use the font's native colors. */
 	public var color:Null<UInt> = null;
@@ -57,19 +57,19 @@ class BitmapTextFormat {
 	/** Whether texture smoothing is enabled. */
 	public var smoothing:Bool = true;
 
+	/**  **/
+	public var trimToCapHeight:Bool = true;
+
 	public var emScale(get, never):Float;
 
-	private static var __default(get, never):BitmapTextFormat;
-	private static var ___default:BitmapTextFormat;
-
-	public function new(?font:BitmapFont, ?size:Float = 12.0, ?textColor:Null<UInt> = null, ?alignH:BitmapTextFieldAlignH = LEFT,
-			?alignV:BitmapTextFieldAlignV = TOP, ?kerning:Bool = true, ?letterSpacing:Float = 0.0, ?lineSpacing:Float = 0.0) {
+	public function new(?font:BitmapFont, ?size:Float = 12.0, ?textColor:Null<UInt> = null, ?align:BitmapTextFieldAlign = LEFT,
+			?alignVertical:BitmapTextFieldAlignVertical = TOP, ?kerning:Bool = true, ?letterSpacing:Float = 0.0, ?lineSpacing:Float = 0.0) {
 		var isDefault = font == null;
 		this.font = isDefault ? BitmapFont.getDefaultFont() : font;
 		this.size = isDefault ? 7 : size;
 		this.color = textColor;
-		this.alignH = alignH;
-		this.alignV = alignV;
+		this.align = align;
+		this.alignVertical = alignVertical;
 		this.kerning = kerning;
 		this.letterSpacing = letterSpacing;
 		this.lineSpacing = lineSpacing;
@@ -80,8 +80,16 @@ class BitmapTextFormat {
 
 	/** Returns an independent copy of this format. */
 	public function clone():BitmapTextFormat {
-		var copy = new BitmapTextFormat(font, size, color, alignH, alignV, kerning, letterSpacing, lineSpacing);
+		var copy = new BitmapTextFormat();
 
+		copy.font = font;
+		copy.size = size;
+		copy.color = color;
+		copy.align = align;
+		copy.alignVertical = alignVertical;
+		copy.kerning = kerning;
+		copy.letterSpacing = letterSpacing;
+		copy.lineSpacing = lineSpacing;
 		copy.numSpacesInTab = numSpacesInTab;
 		copy.outlineColor = outlineColor;
 		copy.outlineWidth = outlineWidth;
@@ -89,15 +97,30 @@ class BitmapTextFormat {
 		copy.glowWidth = glowWidth;
 		copy.weight = weight;
 		copy.smoothing = smoothing;
+		// copy.trimToCapHeight = trimToCapHeight;
 
 		return copy;
 	}
 
-	// ---- property setters ---------------------------------------------------
-
-	static inline function get___default():BitmapTextFormat {
-		if (___default == null)
-			___default = new BitmapTextFormat();
-		return ___default;
+	public function equals(other:BitmapTextFormat):Bool {
+		if (other == null)
+			return false;
+		if (this == other)
+			return true;
+		return font == other.font
+			&& size == other.size
+			&& color == other.color
+			&& align == other.align
+			&& alignVertical == other.alignVertical
+			&& kerning == other.kerning
+			&& letterSpacing == other.letterSpacing
+			&& lineSpacing == other.lineSpacing
+			&& numSpacesInTab == other.numSpacesInTab
+			&& outlineColor == other.outlineColor
+			&& outlineWidth == other.outlineWidth
+			&& glowColor == other.glowColor
+			&& glowWidth == other.glowWidth
+			&& weight == other.weight
+			&& smoothing == other.smoothing;
 	}
 }

@@ -30,11 +30,13 @@ class BitmapFont {
 
 	public var size(default, null):Int = 0;
 	public var lineHeight(default, null):Int = 0;
-	public var bold:Bool = false;
-	public var italic:Bool = false;
-	public var distanceFieldType:DistanceFieldType = NONE;
-	public var distanceRange:Float = 0.0;
-	public var fontName:String;
+	public var bold(default, null):Bool = false;
+	public var italic(default, null):Bool = false;
+	public var distanceFieldType(default, null):DistanceFieldType = NONE;
+	public var distanceRange(default, null):Float = 0.0;
+	public var base(default, null):Null<Int>;
+	public var fontName(default, null):String;
+	public var capHeight:Null<Float> = null;
 
 	public var minOffsetX:Int = 0;
 	public var spaceWidth:Int = 0;
@@ -183,10 +185,13 @@ class BitmapFont {
 
 		font = new BitmapFont(fontName, source);
 		font.lineHeight = Std.parseInt(access.node.common.att.lineHeight);
+		font.base = Std.parseInt(access.node.common.att.base);
 		font.size = Std.parseInt(access.node.info.att.size);
 		font.fontName = Std.string(access.node.info.att.face);
 		font.bold = (Std.parseInt(access.node.info.att.bold) != 0);
 		font.italic = (Std.parseInt(access.node.info.att.italic) != 0);
+		if (access.node.common.has.capHeight)
+			font.capHeight = Std.parseFloat(access.node.common.att.capHeight);
 
 		var frame:Rectangle;
 		var glyph:String;
@@ -248,8 +253,6 @@ class BitmapFont {
 
 			if (charCode == spaceCode) {
 				font.spaceWidth = xAdvance;
-			} else {
-				font.lineHeight = (font.lineHeight > frameHeight + yOffset) ? font.lineHeight : frameHeight + yOffset;
 			}
 		}
 
@@ -503,4 +506,7 @@ class BitmapFont {
 		g = glyphs.get("□".code);
 		return g;
 	}
+
+	public inline function getBase():Int
+		return base ?? lineHeight;
 }

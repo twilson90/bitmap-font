@@ -23,7 +23,8 @@ import openfl.display.DisplayObjectShader;
 @:access(openfl.display.Tilemap)
 @:access(openfl.text.BitmapTextFormat)
 class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
-	static private var tempColorTransform:ColorTransform = new ColorTransform();
+	private static var __defaultTextFormat:BitmapTextFormat;
+	private static var __tempColorTransform:ColorTransform = new ColorTransform();
 
 	private var __lines:Array<BitmapTextFieldLine> = [];
 	private var __lineWidths:Array<Float> = [];
@@ -36,6 +37,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	private var __inkHeight:Float = 100.0;
 	private var __numLines:Int = 0;
 	private var __layoutDirty:Bool = true;
+	private var __metricsDirty:Bool = true;
 	private var __graphicsDirty:Bool = true;
 	private var __tilemapDirty:Bool = true;
 
@@ -50,14 +52,15 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 	public var text(default, set):String = "";
 	public var wrap(default, set):BitmapTextFieldWrapMode = NONE;
-	public var autoSizeH(default, set):Bool = false;
-	public var autoSizeV(default, set):Bool = true;
+	public var autoWidth(default, set):Bool = false;
+	public var autoHeight(default, set):Bool = true;
 	public var padding(default, set):Float = 0;
 	public var backgroundColor(default, set):Null<UInt> = null;
 	public var borderColor(default, set):Null<UInt> = null;
 	public var borderWidth(default, set):Float = 1;
-	public var pixelSnapping(default, set):PixelSnapping = AUTO;
+	public var pixelSnapping(default, set):PixelSnapping = NEVER;
 	public var color(default, set):Null<UInt> = null;
+	public var justify(default, set):Bool = false;
 
 	public var textWidth(get, null):Float;
 	public var textHeight(get, null):Float;
@@ -69,7 +72,8 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 	public function new(?format:BitmapTextFormat, text:String = "", pixelSnapping:PixelSnapping = NEVER) {
 		super();
-		this.defaultTextFormat = format ?? BitmapTextFormat.__default;
+		initialize();
+		this.defaultTextFormat = format ?? __defaultTextFormat;
 		this.text = text;
 		this.pixelSnapping = pixelSnapping;
 		#if flash
@@ -105,6 +109,8 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	private function set_defaultTextFormat(value:BitmapTextFormat):BitmapTextFormat {
 		if (value == null)
 			value = new BitmapTextFormat();
+		if (defaultTextFormat != null && defaultTextFormat.equals(value))
+			return defaultTextFormat;
 		var clone = value.clone();
 		defaultTextFormat = clone;
 		__layoutDirty = true;
@@ -224,14 +230,24 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 	// ---- layout -------------------------------------------------------------
 	private function __updateLayout():Void {
-		if (!__layoutDirty)
-			return;
+		if (__layoutDirty) {
+			__rebuildLayout();
+			__layoutDirty = false;
+			__metricsDirty = true; // layout output feeds metrics
+		}
+		if (__metricsDirty) {
+			__recomputeMetrics();
+			__metricsDirty = false;
+		}
+	}
 
+	/** Character iteration → lines, __textWidth, __textHeight, line ascent/descent. */
+	private function __rebuildLayout():Void {
 		__lines = [];
 		__lineWidths = [];
 		__lineVisualWidths = [];
 
-		var maxWidth = autoSizeH ? Math.POSITIVE_INFINITY : (__fieldWidth - 2 * paddingAndBorder);
+		var maxWidth = autoWidth ? Math.POSITIVE_INFINITY : (__fieldWidth - 2 * paddingAndBorder);
 
 		var curLine = new BitmapTextFieldLine();
 		var lineWidth = 0.0;
@@ -324,7 +340,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 					if (curLine.length == 0) {
 						// Current char alone exceeds maxWidth — force-emit it.
 						curLine.add(charCode, fmt);
-						__pushLine(curLine, nextWidth, lineVisualWidth);
+						__pushLine(curLine, nextWidth, lineVisualWidth, true);
 						curLine = new BitmapTextFieldLine();
 						lineWidth = 0.0;
 						lineVisualWidth = 0.0;
@@ -333,7 +349,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 						prevFmt = null;
 					} else {
 						// Buffered content but no break point — flush and retry.
-						__pushLine(curLine, lineWidth, lineVisualWidth);
+						__pushLine(curLine, lineWidth, lineVisualWidth, true);
 						curLine = new BitmapTextFieldLine();
 						lineWidth = 0.0;
 						lineVisualWidth = 0.0;
@@ -347,8 +363,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 				var trimmed = new BitmapTextFieldLine();
 				for (j in 0...lastBreakLineLen)
 					trimmed.add(curLine.codes[j], curLine.formats[j]);
-				__pushLine(trimmed, lastBreakWidth, lastBreakVisualWidth);
-
+				__pushLine(trimmed, lastBreakWidth, lastBreakVisualWidth, true);
 				curLine = new BitmapTextFieldLine();
 				lineWidth = 0.0;
 				lineVisualWidth = 0.0;
@@ -384,29 +399,32 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			if (visualWidth > __textWidth)
 				__textWidth = visualWidth;
 
-			var lh = 0.0;
+			var ascent = 0.0;
+			var descent = 0.0;
 			for (j in 0...line.formats.length) {
 				var f = line.formats[j];
-				var code = line.codes[j];
-				var glyph = f.font.getGlyph(code);
-
-				var h = f.font.lineHeight * f.emScale;
-				if (h > lh)
-					lh = h;
-
-				if (glyph != null) {
-					var glyphBottom = (glyph.yoffset + glyph.height) * f.emScale;
-					if (glyphBottom > lh)
-						lh = glyphBottom;
-					// var glyphTop = glyph.yoffset * f.emScale;
-					// if (glyphTop < 0)
-					// 	lh += Math.abs(glyphTop);
+				var s = f.emScale;
+				var b = f.font.getBase() * s;
+				var a = b;
+				var d = f.font.lineHeight * s - b;
+				var g = f.font.getGlyph(line.codes[j]);
+				if (g != null) {
+					a = Math.max(a, b - g.yoffset * s);
+					d = Math.max(d, (g.yoffset + g.height) * s - b);
 				}
+				if (a > ascent)
+					ascent = a;
+				if (d > descent)
+					descent = d;
 			}
-
-			if (lh <= 0)
+			var lh = ascent + descent;
+			if (lh <= 0) {
 				lh = defaultTextFormat.font.lineHeight * defaultTextFormat.emScale;
-
+				ascent = defaultTextFormat.font.getBase() * defaultTextFormat.emScale;
+				descent = lh - ascent;
+			}
+			line.baseline = ascent;
+			line.descent = descent;
 			line.height = lh;
 			totalHeight += lh;
 			if (i < __numLines - 1)
@@ -414,13 +432,18 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		}
 
 		__textHeight = totalHeight;
+	}
 
+	private function __recomputeMetrics():Void {
 		var p = paddingAndBorder;
-		if (autoSizeV) {
+
+		var firstFmt = defaultTextFormat;
+
+		if (autoHeight) {
 			__fieldHeight = __textHeight + 2 * p;
 			__graphicsDirty = true;
 		}
-		if (autoSizeH) {
+		if (autoWidth) {
 			__fieldWidth = __textWidth + 2 * p;
 			__graphicsDirty = true;
 		}
@@ -429,30 +452,54 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		__inkHeight = __fieldHeight;
 
 		if (__numLines > 0) {
-			var firstFmt = (__lines[0].formats.length > 0) ? __lines[0].formats[0] : defaultTextFormat;
-			var oy:Float;
-			switch (firstFmt.alignV) {
-				case MIDDLE:
-					oy = (__fieldHeight - __textHeight) / 2;
-				case BOTTOM:
-					oy = __fieldHeight - __textHeight - p;
-				default:
-					oy = p;
-			}
+			var oy = switch (firstFmt.alignVertical) {
+				case MIDDLE: (__fieldHeight - __textHeight) / 2;
+				case BOTTOM: __fieldHeight - p - __textHeight;
+				default: p;
+			};
 
 			for (i in 0...__numLines) {
 				var line = __lines[i];
 				var lineWidth = __lineWidths[i];
 				var lineFmt = (line.formats.length > 0) ? line.formats[0] : defaultTextFormat;
+				var justified = justify && line.wrapped;
 
 				var ox:Float;
-				switch (line.alignH) {
-					case CENTER:
-						ox = (__fieldWidth - lineWidth) / 2;
-					case RIGHT:
-						ox = __fieldWidth - lineWidth - p;
-					default:
-						ox = p + Math.abs(lineFmt.font.minOffsetX) * lineFmt.emScale;
+				if (justified) {
+					// justified lines always start at the left edge; remaining width
+					// is distributed across break points below
+					ox = p + Math.abs(lineFmt.font.minOffsetX) * lineFmt.emScale;
+				} else {
+					switch (line.align) {
+						case CENTER:
+							ox = (__fieldWidth - lineWidth) / 2;
+						case RIGHT:
+							ox = __fieldWidth - lineWidth - p;
+						default:
+							ox = p + Math.abs(lineFmt.font.minOffsetX) * lineFmt.emScale;
+					}
+				}
+
+				var justifySpacing:Float = 0;
+				if (justified) {
+					var stretchCount = 0;
+					switch (wrap) {
+						case WORD:
+							for (m in 0...line.length) {
+								var c = line.codes[m];
+								if (c == BitmapFont.spaceCode || c == BitmapFont.tabCode)
+									stretchCount++;
+							}
+						case CHAR:
+							stretchCount = line.length - 1;
+						default:
+							stretchCount = 0;
+					}
+					if (stretchCount > 0) {
+						var extra = (__fieldWidth - p) - (ox + lineWidth);
+						if (extra > 0)
+							justifySpacing = extra / stretchCount;
+					}
 				}
 
 				var cx = ox;
@@ -474,7 +521,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 					var glyph = fmt.font.getGlyph(code);
 					if (glyph != null) {
 						tileX += glyph.xoffset * fmt.emScale;
-						tileY += glyph.yoffset * fmt.emScale;
+						tileY += line.baseline - fmt.font.getBase() * fmt.emScale + glyph.yoffset * fmt.emScale;
 						__inkWidth = Math.max(__inkWidth, tileX + glyph.width * fmt.emScale);
 						__inkHeight = Math.max(__inkHeight, tileY + glyph.height * fmt.emScale);
 						cx += glyph.xadvance * fmt.emScale;
@@ -491,6 +538,16 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 					cx += fmt.letterSpacing * fmt.emScale;
 					cx += k;
 
+					if (justifySpacing > 0) {
+						var stretchHere = switch (wrap) {
+							case WORD: code == BitmapFont.spaceCode || code == BitmapFont.tabCode;
+							case CHAR: j < line.length - 1;
+							default: false;
+						}
+						if (stretchHere)
+							cx += justifySpacing;
+					}
+
 					// Store the exact positions for __updateTilemap
 					line.xs.push(tileX);
 					line.ys.push(tileY);
@@ -502,12 +559,11 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 				oy += line.height + lineFmt.lineSpacing;
 			}
 		}
-
-		__layoutDirty = false;
 	}
 
-	private function __pushLine(line:BitmapTextFieldLine, width:Float, visualWidth:Float):Void {
-		line.alignH = (line.formats.length > 0) ? line.formats[0].alignH : defaultTextFormat.alignH;
+	private function __pushLine(line:BitmapTextFieldLine, width:Float, visualWidth:Float, wrapped:Bool = false):Void {
+		line.align = (line.formats.length > 0) ? line.formats[0].align : defaultTextFormat.align;
+		line.wrapped = wrapped;
 		__lines.push(line);
 		__lineWidths.push(width);
 		__lineVisualWidths.push(visualWidth);
@@ -638,11 +694,11 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 				#end
 			} else {
 				if (effectiveColor != null) {
-					tempColorTransform.color = effectiveColor;
-					tempColorTransform.alphaOffset = 0;
-					tempColorTransform.alphaMultiplier = ((effectiveColor >> 24) & 0xFF) / 255;
+					__tempColorTransform.color = effectiveColor;
+					__tempColorTransform.alphaOffset = 0;
+					__tempColorTransform.alphaMultiplier = ((effectiveColor >> 24) & 0xFF) / 255;
 				}
-				tm.transform.colorTransform = tempColorTransform;
+				tm.transform.colorTransform = __tempColorTransform;
 			}
 		}
 
@@ -660,6 +716,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			__fieldWidth = value;
 			__layoutDirty = true;
 			__graphicsDirty = true;
+			__tilemapDirty = true;
 		}
 		#if (haxe_ver >= 4.3) return value; #end
 	}
@@ -670,10 +727,12 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	#if (haxe_ver >= 4.3) override #else @:setter(height) #end private function set_height(value:Float):#if (haxe_ver >= 4.3) Float #else Void #end
 	#end
 	{
+		autoHeight = false;
 		if (value != height) {
 			__fieldHeight = value;
-			__layoutDirty = true;
+			__metricsDirty = true;
 			__graphicsDirty = true;
+			__tilemapDirty = true;
 		}
 		#if (haxe_ver >= 4.3) return value; #end
 	}
@@ -696,30 +755,34 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		if (wrap != value) {
 			wrap = value;
 			__layoutDirty = true;
+			__tilemapDirty = true;
 		}
 		return wrap;
 	}
 
-	private function set_autoSizeH(value:Bool):Bool {
-		if (autoSizeH != value) {
-			autoSizeH = value;
+	private function set_autoWidth(value:Bool):Bool {
+		if (autoWidth != value) {
+			autoWidth = value;
 			__layoutDirty = true;
+			__tilemapDirty = true;
 		}
-		return autoSizeH;
+		return autoWidth;
 	}
 
-	private function set_autoSizeV(value:Bool):Bool {
-		if (autoSizeV != value) {
-			autoSizeV = value;
-			__layoutDirty = true;
+	private function set_autoHeight(value:Bool):Bool {
+		if (autoHeight != value) {
+			autoHeight = value;
+			__metricsDirty = true;
+			__tilemapDirty = true;
 		}
-		return autoSizeV;
+		return autoHeight;
 	}
 
 	private function set_padding(value:Float):Float {
 		if (value != padding) {
 			padding = value;
 			__layoutDirty = true;
+			__tilemapDirty = true;
 		}
 		return value;
 	}
@@ -753,6 +816,8 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		if (borderWidth != value) {
 			borderWidth = value;
 			__layoutDirty = true;
+			__graphicsDirty = true;
+			__tilemapDirty = true;
 		}
 		return value;
 	}
@@ -763,6 +828,15 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			__tilemapDirty = true;
 		}
 		return value;
+	}
+
+	private function set_justify(value:Bool):Bool {
+		if (justify != value) {
+			justify = value;
+			__metricsDirty = true;
+			__tilemapDirty = true;
+		}
+		return justify;
 	}
 
 	// ---- metrics ------------------------------------------------------------
@@ -826,6 +900,12 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		super.__enterFrame(deltaTime);
 	}
 	#end
+
+	public static function initialize():Void {
+		if (__defaultTextFormat == null) {
+			__defaultTextFormat = new BitmapTextFormat();
+		}
+	}
 }
 
 @:noCompletion class BitmapTextFieldLine {
@@ -834,7 +914,10 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	public var xs:Array<Float> = [];
 	public var ys:Array<Float> = [];
 	public var height:Float = 0;
-	public var alignH:BitmapTextFieldAlignH = LEFT;
+	public var baseline:Float = 0; // distance from line top to baseline
+	public var descent:Float = 0; // distance from baseline to line bottom
+	public var align:BitmapTextFieldAlign = LEFT;
+	public var wrapped:Bool = false;
 	public var length(get, never):Int;
 
 	public function new() {}
