@@ -668,8 +668,8 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			if (__isDF(fmt)) {
 				#if !flash
 				var shader:BitmapTextFieldShader = cast tm.shader;
-				var fillColor:ARGB = effectiveColor == null ? 0xffffffff : effectiveColor;
-				var outlineCol:ARGB = fmt.outlineColor == null ? 0xff000000 : fmt.outlineColor;
+				var fillColor:ARGB = effectiveColor == null ? 0xff000000 : effectiveColor;
+				var outlineCol:ARGB = fmt.outlineColor == null ? 0x00000000 : fmt.outlineColor;
 				var glowCol:ARGB = fmt.glowColor == null ? 0x00000000 : fmt.glowColor;
 
 				shader.distanceFieldType.value = [
