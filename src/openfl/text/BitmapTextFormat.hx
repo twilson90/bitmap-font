@@ -62,6 +62,14 @@ class BitmapTextFormat {
 
 	public var emScale(get, never):Float;
 
+	/** Glyph scale derived from the requested size and the font's embedded scale. */
+	private inline function get_emScale():Float {
+		if (font == null || font.size <= 0)
+			return size;
+		var scale = font.scale > 0 ? font.scale : 1;
+		return size * scale / font.size;
+	}
+
 	public function new(?font:BitmapFont, ?size:Float = 12.0, ?textColor:Null<UInt> = null, ?align:BitmapTextFieldAlign = LEFT,
 			?alignVertical:BitmapTextFieldAlignVertical = TOP, ?kerning:Bool = true, ?letterSpacing:Float = 0.0, ?lineSpacing:Float = 0.0) {
 		var isDefault = font == null;
@@ -74,9 +82,6 @@ class BitmapTextFormat {
 		this.letterSpacing = letterSpacing;
 		this.lineSpacing = lineSpacing;
 	}
-
-	private inline function get_emScale():Float
-		return font.size > 0 ? size / font.size : size;
 
 	/** Returns an independent copy of this format. */
 	public function clone():BitmapTextFormat {

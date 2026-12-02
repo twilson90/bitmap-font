@@ -41,6 +41,12 @@ class BitmapFont {
 	public var fontName(default, null):String;
 	public var capHeight:Null<Float> = null;
 
+	/**
+	 * Runtime scale multiplier embedded by the font generator. The effective
+	 * font size is `size / scale`; defaults to 1 for older assets.
+	 */
+	public var scale:Float = 1.0;
+
 	public var minOffsetX:Int = 0;
 	public var spaceWidth:Int = 0;
 	public var bitmap:BitmapData;
@@ -188,6 +194,11 @@ class BitmapFont {
 		font.lineHeight = Std.parseInt(access.node.common.att.lineHeight);
 		font.base = Std.parseInt(access.node.common.att.base);
 		font.size = Std.parseInt(access.node.info.att.size);
+		if (access.node.info.has.scale) {
+			var parsedScale = Std.parseFloat(access.node.info.att.scale);
+			if (parsedScale > 0 && parsedScale != Math.POSITIVE_INFINITY)
+				font.scale = parsedScale;
+		}
 		font.fontName = Std.string(access.node.info.att.face);
 		font.bold = (Std.parseInt(access.node.info.att.bold) != 0);
 		font.italic = (Std.parseInt(access.node.info.att.italic) != 0);
