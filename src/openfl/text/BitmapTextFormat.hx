@@ -57,9 +57,6 @@ class BitmapTextFormat {
 	/** Whether texture smoothing is enabled. */
 	public var smoothing:Bool = true;
 
-	/**  **/
-	public var trimToCapHeight:Bool = true;
-
 	public var emScale(get, never):Float;
 
 	/** Glyph scale derived from the requested size and the font's embedded scale. */
@@ -102,7 +99,6 @@ class BitmapTextFormat {
 		copy.glowWidth = glowWidth;
 		copy.weight = weight;
 		copy.smoothing = smoothing;
-		// copy.trimToCapHeight = trimToCapHeight;
 
 		return copy;
 	}

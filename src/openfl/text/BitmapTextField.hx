@@ -35,6 +35,11 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	private var __textHeight:Float = 0.0;
 	private var __inkWidth:Float = 100.0;
 	private var __inkHeight:Float = 100.0;
+	private var __inkLeft:Float = 0.0;
+	private var __inkTop:Float = 0.0;
+	private var __inkRight:Float = 0.0;
+	private var __inkBottom:Float = 0.0;
+	private var __hasInk:Bool = false;
 	private var __numLines:Int = 0;
 	private var __layoutDirty:Bool = true;
 	private var __metricsDirty:Bool = true;
@@ -52,6 +57,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 	public var text(default, set):String = "";
 	public var wrap(default, set):BitmapTextFieldWrapMode = NONE;
+	public var trim(default, set):BitmapTextFieldTrim = NONE;
 	public var autoWidth(default, set):Bool = false;
 	public var autoHeight(default, set):Bool = true;
 	public var padding(default, set):Float = 0;
@@ -399,24 +405,10 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			if (visualWidth > __textWidth)
 				__textWidth = visualWidth;
 
-			var ascent = 0.0;
-			var descent = 0.0;
-			for (j in 0...line.formats.length) {
-				var f = line.formats[j];
-				var s = f.emScale;
-				var b = f.font.getBase() * s;
-				var a = b;
-				var d = f.font.lineHeight * s - b;
-				var g = f.font.getGlyph(line.codes[j]);
-				if (g != null) {
-					a = Math.max(a, b - g.yoffset * s);
-					d = Math.max(d, (g.yoffset + g.height) * s - b);
-				}
-				if (a > ascent)
-					ascent = a;
-				if (d > descent)
-					descent = d;
-			}
+			var s = lineFmt.emScale;
+			var b = lineFmt.font.getBase() * s;
+			var ascent = b;
+			var descent = Math.max(0, lineFmt.font.lineHeight * s - b);
 			var lh = ascent + descent;
 			if (lh <= 0) {
 				lh = defaultTextFormat.font.lineHeight * defaultTextFormat.emScale;
@@ -436,8 +428,8 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 	private function __recomputeMetrics():Void {
 		var p = paddingAndBorder;
-
 		var firstFmt = defaultTextFormat;
+		var trimInk = trim == INK;
 
 		if (autoHeight) {
 			__fieldHeight = __textHeight + 2 * p;
@@ -450,6 +442,13 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 		__inkWidth = __fieldWidth;
 		__inkHeight = __fieldHeight;
+		__hasInk = false;
+		if (trimInk) {
+			__inkLeft = Math.POSITIVE_INFINITY;
+			__inkTop = Math.POSITIVE_INFINITY;
+			__inkRight = Math.NEGATIVE_INFINITY;
+			__inkBottom = Math.NEGATIVE_INFINITY;
+		}
 
 		if (__numLines > 0) {
 			var oy = switch (firstFmt.alignVertical) {
@@ -460,6 +459,9 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 			for (i in 0...__numLines) {
 				var line = __lines[i];
+				line.xs.resize(0);
+				line.ys.resize(0);
+
 				var lineWidth = __lineWidths[i];
 				var lineFmt = (line.formats.length > 0) ? line.formats[0] : defaultTextFormat;
 				var justified = justify && line.wrapped;
@@ -520,11 +522,31 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 					var glyph = fmt.font.getGlyph(code);
 					if (glyph != null) {
-						tileX += glyph.xoffset * fmt.emScale;
-						tileY += line.baseline - fmt.font.getBase() * fmt.emScale + glyph.yoffset * fmt.emScale;
-						__inkWidth = Math.max(__inkWidth, tileX + glyph.width * fmt.emScale);
-						__inkHeight = Math.max(__inkHeight, tileY + glyph.height * fmt.emScale);
-						cx += glyph.xadvance * fmt.emScale;
+						var s = fmt.emScale;
+						tileX += glyph.xoffset * s;
+						tileY += line.baseline - fmt.font.getBase() * s + glyph.yoffset * s;
+
+						var right = tileX + glyph.width * s;
+						var bottom = tileY + glyph.height * s;
+						if (trimInk) {
+							if (!__hasInk) {
+								__inkLeft = tileX;
+								__inkTop = tileY;
+								__inkRight = right;
+								__inkBottom = bottom;
+								__hasInk = true;
+							} else {
+								__inkLeft = Math.min(__inkLeft, tileX);
+								__inkTop = Math.min(__inkTop, tileY);
+								__inkRight = Math.max(__inkRight, right);
+								__inkBottom = Math.max(__inkBottom, bottom);
+							}
+						} else {
+							__inkWidth = Math.max(__inkWidth, right);
+							__inkHeight = Math.max(__inkHeight, bottom);
+						}
+
+						cx += glyph.xadvance * s;
 					} else {
 						// Spaces and tabs
 						switch (code) {
@@ -558,6 +580,26 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 				oy += line.height + lineFmt.lineSpacing;
 			}
+		}
+
+		if (trimInk && __hasInk) {
+			var offsetX = __inkLeft - p;
+			var offsetY = __inkTop - p;
+			for (line in __lines) {
+				for (k in 0...line.xs.length) {
+					line.xs[k] -= offsetX;
+					line.ys[k] -= offsetY;
+				}
+			}
+
+			__textWidth = Math.max(0, __inkRight - __inkLeft);
+			__textHeight = Math.max(0, __inkBottom - __inkTop);
+			__fieldWidth = __textWidth + 2 * p;
+			__fieldHeight = __textHeight + 2 * p;
+			__inkWidth = __fieldWidth;
+			__inkHeight = __fieldHeight;
+			__graphicsDirty = true;
+			__tilemapDirty = true;
 		}
 	}
 
@@ -758,6 +800,16 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			__tilemapDirty = true;
 		}
 		return wrap;
+	}
+
+	private function set_trim(value:BitmapTextFieldTrim):BitmapTextFieldTrim {
+		if (trim != value) {
+			trim = value;
+			__layoutDirty = true;
+			__metricsDirty = true;
+			__tilemapDirty = true;
+		}
+		return trim;
 	}
 
 	private function set_autoWidth(value:Bool):Bool {
