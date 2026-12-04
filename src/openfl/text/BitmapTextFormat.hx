@@ -37,7 +37,7 @@ class BitmapTextFormat {
 	public var lineSpacing:Float = 0.0;
 
 	/** Explicit line box height (in scaled pixels). Zero uses the font's native line height. */
-	public var lineHeight:Float = 0.0;
+	public var lineHeight:Null<Float> = null;
 
 	/** Number of space glyphs a tab character expands to. */
 	public var numSpacesInTab:Int = 4;
@@ -72,7 +72,7 @@ class BitmapTextFormat {
 
 	public function new(?font:BitmapFont, ?size:Float = 12.0, ?textColor:Null<UInt> = null, ?align:BitmapTextFieldAlign = LEFT,
 			?alignVertical:BitmapTextFieldAlignVertical = TOP, ?kerning:Bool = true, ?letterSpacing:Float = 0.0, ?lineSpacing:Float = 0.0,
-			?lineHeight:Float = 0.0) {
+			?lineHeight:Float = null) {
 		var isDefault = font == null;
 		this.font = isDefault ? BitmapFont.getDefaultFont() : font;
 		this.size = isDefault ? 7 : size;

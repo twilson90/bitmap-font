@@ -266,7 +266,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		if (fmt == null || fmt.font == null)
 			return 0;
 
-		if (fmt.lineHeight > 0)
+		if (fmt.lineHeight != null)
 			return fmt.lineHeight;
 
 		var s = fmt.emScale;
@@ -455,7 +455,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			// Explicit lineHeight uses the native line as its content box. Default
 			// sizing uses ascent as content so the same leading shifts the ink down
 			// without inflating the field beyond the font's native line height.
-			var contentHeight = fmt.lineHeight > 0 ? nativeLineHeight : ascent;
+			var contentHeight = fmt.lineHeight != null ? nativeLineHeight : ascent;
 			if (contentHeight <= 0)
 				contentHeight = nativeLineHeight;
 
@@ -629,25 +629,33 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			}
 		}
 
-		if (trimInk && __hasInk) {
-			var offsetX = __inkLeft - p;
-			var offsetY = __inkTop - p;
-			for (line in __lines) {
-				for (k in 0...line.xs.length) {
-					line.xs[k] -= offsetX;
-					line.ys[k] -= offsetY;
-				}
-			}
+		__applyInkTrim(p);
+	}
 
-			__textWidth = Math.max(0, __inkRight - __inkLeft);
-			__textHeight = Math.max(0, __inkBottom - __inkTop);
-			__fieldWidth = __textWidth + 2 * p;
-			__fieldHeight = __textHeight + 2 * p;
-			__inkWidth = __fieldWidth;
-			__inkHeight = __fieldHeight;
-			__graphicsDirty = true;
-			__tilemapDirty = true;
+	/** Final post-layout crop: positions are already calculated, so only ink bounds move. */
+	private function __applyInkTrim(p:Float):Void {
+		if (trim != INK || !__hasInk)
+			return;
+
+		var offsetX = __inkLeft - p;
+		var offsetY = __inkTop - p;
+		for (line in __lines) {
+			for (k in 0...line.xs.length) {
+				line.xs[k] -= offsetX;
+				line.ys[k] -= offsetY;
+			}
 		}
+
+		__textWidth = Math.max(0, __inkRight - __inkLeft);
+		__textHeight = Math.max(0, __inkBottom - __inkTop);
+		if (autoWidth)
+			__fieldWidth = __textWidth + 2 * p;
+		if (autoHeight)
+			__fieldHeight = __textHeight + 2 * p;
+		__inkWidth = __fieldWidth;
+		__inkHeight = __fieldHeight;
+		__graphicsDirty = true;
+		__tilemapDirty = true;
 	}
 
 	private function __pushLine(line:BitmapTextFieldLine, width:Float, visualWidth:Float, wrapped:Bool = false):Void {
@@ -855,8 +863,8 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	private function set_trim(value:BitmapTextFieldTrim):BitmapTextFieldTrim {
 		if (trim != value) {
 			trim = value;
-			__layoutDirty = true;
 			__metricsDirty = true;
+			__graphicsDirty = true;
 			__tilemapDirty = true;
 		}
 		return trim;
@@ -969,7 +977,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		return defaultTextFormat.font.spaceWidth * defaultTextFormat.emScale;
 
 	private inline function get_paddingAndBorder():Float {
-		return padding * borderWidth;
+		return padding + (borderColor != null ? borderWidth : 0);
 	}
 
 	private inline function __isDF(fmt:BitmapTextFormat):Bool {
@@ -1087,7 +1095,8 @@ if (distanceFieldType != 0) {
 	finalColor = mix(finalColor, glowColor, glowMask);
 	finalColor = mix(finalColor, outlineColor, outlineMask);
 	finalColor = mix(finalColor, fillColor, fillMask);
-	
+	// finalColor.a = 1.0;
+
 	color = finalColor;
 }
 
