@@ -45,6 +45,8 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	private var __metricsDirty:Bool = true;
 	private var __graphicsDirty:Bool = true;
 	private var __tilemapDirty:Bool = true;
+	private var __clipRect:Rectangle = new Rectangle();
+	private var __hasScrollRect:Bool = false;
 
 	// one tilemap per format reference (each range format is a distinct clone)
 	private var __tilemaps:Map<BitmapTextFormat, Tilemap> = new Map();
@@ -58,7 +60,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	public var text(default, set):String = "";
 	public var wrap(default, set):BitmapTextFieldWrapMode = NONE;
 	public var trim(default, set):BitmapTextFieldTrim = NONE;
-	public var autoWidth(default, set):Bool = false;
+	public var autoWidth(default, set):Bool = true;
 	public var autoHeight(default, set):Bool = true;
 	public var padding(default, set):Float = 0;
 	public var backgroundColor(default, set):Null<UInt> = null;
@@ -234,6 +236,17 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		return __formatAt(beginIndex).clone();
 	}
 
+	private function __updateScrollRect():Void {
+		if (!autoWidth || !autoHeight) {
+			__clipRect.setTo(0, 0, Math.max(0, __fieldWidth), Math.max(0, __fieldHeight));
+			scrollRect = __clipRect;
+			__hasScrollRect = true;
+		} else if (__hasScrollRect) {
+			scrollRect = null;
+			__hasScrollRect = false;
+		}
+	}
+
 	// ---- layout -------------------------------------------------------------
 	private function __updateLayout():Void {
 		if (__layoutDirty) {
@@ -245,6 +258,22 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			__recomputeMetrics();
 			__metricsDirty = false;
 		}
+		__updateScrollRect();
+	}
+
+	/** Effective HTML-like line box height for a format. */
+	private function __getLineBoxHeight(fmt:BitmapTextFormat):Float {
+		if (fmt == null || fmt.font == null)
+			return 0;
+
+		if (fmt.lineHeight > 0)
+			return fmt.lineHeight;
+
+		var s = fmt.emScale;
+		var nativeLineHeight = fmt.font.lineHeight * s;
+		var ascent = fmt.font.getBase() * s;
+		var descent = Math.max(0, nativeLineHeight - ascent);
+		return ascent + descent;
 	}
 
 	/** Character iteration → lines, __textWidth, __textHeight, line ascent/descent. */
@@ -405,20 +434,38 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			if (visualWidth > __textWidth)
 				__textWidth = visualWidth;
 
-			var s = lineFmt.emScale;
-			var b = lineFmt.font.getBase() * s;
-			var ascent = b;
-			var descent = Math.max(0, lineFmt.font.lineHeight * s - b);
-			var lh = ascent + descent;
-			if (lh <= 0) {
-				lh = defaultTextFormat.font.lineHeight * defaultTextFormat.emScale;
-				ascent = defaultTextFormat.font.getBase() * defaultTextFormat.emScale;
-				descent = lh - ascent;
+			// A field has one line grid: the default format owns line metrics.
+			// This keeps " " and "ASJHGASJDHG" at the same height and baseline.
+			var fmt = defaultTextFormat;
+			var s = fmt.emScale;
+			var nativeLineHeight = fmt.font.lineHeight * s;
+			var lineBoxHeight = __getLineBoxHeight(fmt);
+			if (lineBoxHeight <= 0) {
+				lineBoxHeight = nativeLineHeight;
 			}
-			line.baseline = ascent;
-			line.descent = descent;
-			line.height = lh;
-			totalHeight += lh;
+
+			var b = fmt.font.getBase() * s;
+			var ascent = b;
+			var descent = nativeLineHeight - ascent;
+			if (ascent + descent <= 0) {
+				ascent = defaultTextFormat.font.getBase() * defaultTextFormat.emScale;
+				descent = nativeLineHeight - ascent;
+			}
+
+			// Explicit lineHeight uses the native line as its content box. Default
+			// sizing uses ascent as content so the same leading shifts the ink down
+			// without inflating the field beyond the font's native line height.
+			var contentHeight = fmt.lineHeight > 0 ? nativeLineHeight : ascent;
+			if (contentHeight <= 0)
+				contentHeight = nativeLineHeight;
+
+			// HTML-style half-leading: the line box is fixed by font metrics,
+			// and that leading moves the rendered glyphs away from both edges.
+			var leading = lineBoxHeight - contentHeight;
+			line.baseline = ascent + leading / 2;
+			line.descent = lineBoxHeight - line.baseline;
+			line.height = lineBoxHeight;
+			totalHeight += lineBoxHeight;
 			if (i < __numLines - 1)
 				totalHeight += defaultTextFormat.lineSpacing;
 		}
@@ -578,7 +625,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 					prevFmt = fmt;
 				}
 
-				oy += line.height + lineFmt.lineSpacing;
+				oy += line.height + defaultTextFormat.lineSpacing;
 			}
 		}
 
@@ -754,12 +801,14 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	#if (haxe_ver >= 4.3) override #else @:setter(width) #end private function set_width(value:Float):#if (haxe_ver >= 4.3) Float #else Void #end
 	#end
 	{
-		if (value != width) {
+		autoWidth = false;
+		if (value != __fieldWidth) {
 			__fieldWidth = value;
 			__layoutDirty = true;
 			__graphicsDirty = true;
 			__tilemapDirty = true;
 		}
+		__updateScrollRect();
 		#if (haxe_ver >= 4.3) return value; #end
 	}
 
@@ -770,12 +819,13 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	#end
 	{
 		autoHeight = false;
-		if (value != height) {
+		if (value != __fieldHeight) {
 			__fieldHeight = value;
 			__metricsDirty = true;
 			__graphicsDirty = true;
 			__tilemapDirty = true;
 		}
+		__updateScrollRect();
 		#if (haxe_ver >= 4.3) return value; #end
 	}
 
@@ -817,6 +867,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			autoWidth = value;
 			__layoutDirty = true;
 			__tilemapDirty = true;
+			__updateScrollRect();
 		}
 		return autoWidth;
 	}
@@ -826,6 +877,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			autoHeight = value;
 			__metricsDirty = true;
 			__tilemapDirty = true;
+			__updateScrollRect();
 		}
 		return autoHeight;
 	}
@@ -908,7 +960,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	}
 
 	private inline function get_lineHeight():Float
-		return defaultTextFormat.font.lineHeight * defaultTextFormat.emScale;
+		return __getLineBoxHeight(defaultTextFormat);
 
 	private inline function get_tabWidth():Float
 		return defaultTextFormat.font.spaceWidth * defaultTextFormat.numSpacesInTab * defaultTextFormat.emScale;

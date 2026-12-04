@@ -36,6 +36,9 @@ class BitmapTextFormat {
 	/** Extra spacing between lines (in scaled pixels). */
 	public var lineSpacing:Float = 0.0;
 
+	/** Explicit line box height (in scaled pixels). Zero uses the font's native line height. */
+	public var lineHeight:Float = 0.0;
+
 	/** Number of space glyphs a tab character expands to. */
 	public var numSpacesInTab:Int = 4;
 
@@ -68,7 +71,8 @@ class BitmapTextFormat {
 	}
 
 	public function new(?font:BitmapFont, ?size:Float = 12.0, ?textColor:Null<UInt> = null, ?align:BitmapTextFieldAlign = LEFT,
-			?alignVertical:BitmapTextFieldAlignVertical = TOP, ?kerning:Bool = true, ?letterSpacing:Float = 0.0, ?lineSpacing:Float = 0.0) {
+			?alignVertical:BitmapTextFieldAlignVertical = TOP, ?kerning:Bool = true, ?letterSpacing:Float = 0.0, ?lineSpacing:Float = 0.0,
+			?lineHeight:Float = 0.0) {
 		var isDefault = font == null;
 		this.font = isDefault ? BitmapFont.getDefaultFont() : font;
 		this.size = isDefault ? 7 : size;
@@ -78,6 +82,7 @@ class BitmapTextFormat {
 		this.kerning = kerning;
 		this.letterSpacing = letterSpacing;
 		this.lineSpacing = lineSpacing;
+		this.lineHeight = lineHeight;
 	}
 
 	/** Returns an independent copy of this format. */
@@ -92,6 +97,7 @@ class BitmapTextFormat {
 		copy.kerning = kerning;
 		copy.letterSpacing = letterSpacing;
 		copy.lineSpacing = lineSpacing;
+		copy.lineHeight = lineHeight;
 		copy.numSpacesInTab = numSpacesInTab;
 		copy.outlineColor = outlineColor;
 		copy.outlineWidth = outlineWidth;
@@ -116,6 +122,7 @@ class BitmapTextFormat {
 			&& kerning == other.kerning
 			&& letterSpacing == other.letterSpacing
 			&& lineSpacing == other.lineSpacing
+			&& lineHeight == other.lineHeight
 			&& numSpacesInTab == other.numSpacesInTab
 			&& outlineColor == other.outlineColor
 			&& outlineWidth == other.outlineWidth
