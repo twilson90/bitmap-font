@@ -48,6 +48,8 @@ class BitmapFont {
 	public var scale:Float = 1.0;
 
 	public var minOffsetX:Int = 0;
+	public var paddingX:Int = 0;
+	public var paddingY:Int = 0;
 	public var spaceWidth:Int = 0;
 	public var bitmap:BitmapData;
 	public var glyphs:Map<Int, BitmapFontGlyph>;
@@ -198,6 +200,13 @@ class BitmapFont {
 			var parsedScale = Std.parseFloat(access.node.info.att.scale);
 			if (parsedScale > 0 && parsedScale != Math.POSITIVE_INFINITY)
 				font.scale = parsedScale;
+		}
+		if (access.node.info.has.padding) {
+			var padding = Std.string(access.node.info.att.padding).split(",");
+			var parsedPaddingX = padding.length > 0 ? Std.parseInt(padding[0]) : 0;
+			var parsedPaddingY = padding.length > 1 ? Std.parseInt(padding[1]) : 0;
+			font.paddingX = parsedPaddingX == null ? 0 : parsedPaddingX;
+			font.paddingY = parsedPaddingY == null ? 0 : parsedPaddingY;
 		}
 		font.fontName = Std.string(access.node.info.att.face);
 		font.bold = (Std.parseInt(access.node.info.att.bold) != 0);

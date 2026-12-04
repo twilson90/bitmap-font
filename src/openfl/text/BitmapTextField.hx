@@ -29,6 +29,8 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	private var __lines:Array<BitmapTextFieldLine> = [];
 	private var __lineWidths:Array<Float> = [];
 	private var __lineVisualWidths:Array<Float> = [];
+	private var __lineInkLefts:Array<Float> = [];
+	private var __lineInkRights:Array<Float> = [];
 	private var __fieldWidth:Float = 100.0;
 	private var __fieldHeight:Float = 100.0;
 	private var __textWidth:Float = 0.0;
@@ -73,7 +75,6 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	public var textWidth(get, null):Float;
 	public var textHeight(get, null):Float;
 	public var numLines(get, null):Int;
-	public var lineHeight(get, null):Float;
 	public var spaceWidth(get, null):Float;
 	public var tabWidth(get, null):Float;
 	public var paddingAndBorder(get, null):Float;
@@ -281,6 +282,8 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		__lines = [];
 		__lineWidths = [];
 		__lineVisualWidths = [];
+		__lineInkLefts = [];
+		__lineInkRights = [];
 
 		var maxWidth = autoWidth ? Math.POSITIVE_INFINITY : (__fieldWidth - 2 * paddingAndBorder);
 
@@ -421,16 +424,15 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			__pushLine(curLine, lineWidth, lineVisualWidth);
 
 		__numLines = __lines.length;
+		for (i in 0...__numLines)
+			__measureLineInk(i, __lines[i], __lineWidths[i]);
+
 		__textWidth = 0.0;
 		var totalHeight = 0.0;
 		for (i in 0...__numLines) {
 			var line = __lines[i];
-			var lineFmt = (line.formats.length > 0) ? line.formats[0] : defaultTextFormat;
 
-			// Calculate the actual visual width including the left overhang offset
-			var ox = Math.abs(lineFmt.font.minOffsetX) * lineFmt.emScale;
-			var visualWidth = ox + __lineVisualWidths[i];
-
+			var visualWidth = __lineVisualWidths[i];
 			if (visualWidth > __textWidth)
 				__textWidth = visualWidth;
 
@@ -444,53 +446,26 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 				lineBoxHeight = nativeLineHeight;
 			}
 
+			// CSS-like line layout: the font's natural metrics place the baseline
+			// without an explicit lineHeight. An explicit lineHeight adds only
+			// half of (lineHeight - fontSize) above and below that natural line.
 			var b = fmt.font.getBase() * s;
 			var ascent = b;
-			var descent = nativeLineHeight - ascent;
+			var descent = Math.max(0, nativeLineHeight - ascent);
 			if (ascent + descent <= 0) {
 				ascent = defaultTextFormat.font.getBase() * defaultTextFormat.emScale;
-				descent = nativeLineHeight - ascent;
+				descent = Math.max(0, nativeLineHeight - ascent);
+			}
+			if (ascent + descent <= 0) {
+				ascent = 0;
+				descent = 0;
 			}
 
-			// An explicit lineHeight fixes the line box, but its content comes
-			// from the font-defined glyph tiles. Half-leading then centers that
-			// content without changing the requested line height.
-			var contentAscent = ascent;
-			var contentHeight = ascent;
-			if (fmt.lineHeight != null) {
-				var inferredAscent = Math.NEGATIVE_INFINITY;
-				var inferredDescent = Math.NEGATIVE_INFINITY;
-				var hasLineGlyph = false;
-				for (j in 0...line.length) {
-					var charFmt = line.formats[j];
-					var lineGlyph = charFmt.font.getGlyph(line.codes[j]);
-					if (lineGlyph == null)
-						continue;
+			var naturalBaseline = ascent + descent / 2;
+			if (fmt.lineHeight != null && lineBoxHeight > 0)
+				naturalBaseline += (lineBoxHeight - fmt.size) / 2;
 
-					hasLineGlyph = true;
-					var charScale = charFmt.emScale;
-					var charBase = charFmt.font.getBase() * charScale;
-					var charAscent = charBase - lineGlyph.yoffset * charScale;
-					var charDescent = (lineGlyph.yoffset + lineGlyph.height) * charScale - charBase;
-					if (charAscent > inferredAscent)
-						inferredAscent = charAscent;
-					if (charDescent > inferredDescent)
-						inferredDescent = charDescent;
-				}
-
-				if (hasLineGlyph) {
-					contentAscent = inferredAscent;
-					contentHeight = inferredAscent + inferredDescent;
-				} else {
-					contentAscent = Math.max(0, ascent);
-					contentHeight = contentAscent + Math.max(0, descent);
-				}
-			}
-			if (contentHeight <= 0)
-				contentHeight = nativeLineHeight;
-
-			var leading = lineBoxHeight - contentHeight;
-			line.baseline = contentAscent + leading / 2;
+			line.baseline = naturalBaseline;
 			line.descent = lineBoxHeight - line.baseline;
 			line.height = lineBoxHeight;
 			totalHeight += lineBoxHeight;
@@ -538,22 +513,23 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 				line.ys.resize(0);
 
 				var lineWidth = __lineWidths[i];
-				var lineFmt = (line.formats.length > 0) ? line.formats[0] : defaultTextFormat;
+				var lineInkLeft = __lineInkLefts[i];
+				var visualWidth = __lineVisualWidths[i];
 				var justified = justify && line.wrapped;
 
 				var ox:Float;
 				if (justified) {
 					// justified lines always start at the left edge; remaining width
 					// is distributed across break points below
-					ox = p + Math.abs(lineFmt.font.minOffsetX) * lineFmt.emScale;
+					ox = p - lineInkLeft;
 				} else {
 					switch (line.align) {
 						case CENTER:
-							ox = (__fieldWidth - lineWidth) / 2;
+							ox = (__fieldWidth - visualWidth) / 2 - lineInkLeft;
 						case RIGHT:
-							ox = __fieldWidth - lineWidth - p;
+							ox = __fieldWidth - p - visualWidth - lineInkLeft;
 						default:
-							ox = p + Math.abs(lineFmt.font.minOffsetX) * lineFmt.emScale;
+							ox = p - lineInkLeft;
 					}
 				}
 
@@ -686,12 +662,66 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		__tilemapDirty = true;
 	}
 
+	/** Measures glyph bounds inside the font's SDF padding, in pen-relative coordinates. */
+	private function __measureLineInk(index:Int, line:BitmapTextFieldLine, lineWidth:Float):Void {
+		var minX = Math.POSITIVE_INFINITY;
+		var maxX = Math.NEGATIVE_INFINITY;
+		var cx = 0.0;
+		var prevCharCode = -1;
+		var prevFmt:BitmapTextFormat = null;
+
+		for (j in 0...line.length) {
+			var code = line.codes[j];
+			var fmt = line.formats[j];
+			var kerning = 0.0;
+			if (prevCharCode >= 0 && prevFmt != null && fmt.kerning && prevFmt.font == fmt.font)
+				kerning = fmt.font.getKerning(prevCharCode, code) * fmt.emScale;
+
+			var glyph = fmt.font.getGlyph(code);
+			if (glyph != null) {
+				var s = fmt.emScale;
+				var pad = fmt.font.paddingX * s;
+				var tileLeft = cx + glyph.xoffset * s;
+				var inkLeft = tileLeft + pad;
+				var inkRight = tileLeft + glyph.width * s - pad;
+				if (inkLeft < minX)
+					minX = inkLeft;
+				if (inkRight > maxX)
+					maxX = inkRight;
+				cx += glyph.xadvance * s;
+			} else {
+				switch (code) {
+					case BitmapFont.spaceCode:
+						cx += fmt.font.spaceWidth * fmt.emScale;
+					case BitmapFont.tabCode:
+						cx += fmt.font.spaceWidth * fmt.numSpacesInTab * fmt.emScale;
+				}
+			}
+
+			cx += fmt.letterSpacing * fmt.emScale;
+			cx += kerning;
+			prevCharCode = code;
+			prevFmt = fmt;
+		}
+
+		if (minX == Math.POSITIVE_INFINITY) {
+			minX = 0;
+			maxX = lineWidth;
+		}
+
+		__lineInkLefts[index] = minX;
+		__lineInkRights[index] = maxX;
+		__lineVisualWidths[index] = Math.max(0, maxX - minX);
+	}
+
 	private function __pushLine(line:BitmapTextFieldLine, width:Float, visualWidth:Float, wrapped:Bool = false):Void {
 		line.align = (line.formats.length > 0) ? line.formats[0].align : defaultTextFormat.align;
 		line.wrapped = wrapped;
 		__lines.push(line);
 		__lineWidths.push(width);
 		__lineVisualWidths.push(visualWidth);
+		__lineInkLefts.push(0);
+		__lineInkRights.push(0);
 		if (__lineWidths.length > 999) {
 			throw "BitmapTextField: too many lines";
 		}
@@ -994,9 +1024,6 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		__updateLayout();
 		return __numLines;
 	}
-
-	private inline function get_lineHeight():Float
-		return __getLineBoxHeight(defaultTextFormat);
 
 	private inline function get_tabWidth():Float
 		return defaultTextFormat.font.spaceWidth * defaultTextFormat.numSpacesInTab * defaultTextFormat.emScale;
