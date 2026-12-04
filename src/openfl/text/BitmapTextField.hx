@@ -452,17 +452,45 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 				descent = nativeLineHeight - ascent;
 			}
 
-			// Explicit lineHeight uses the native line as its content box. Default
-			// sizing uses ascent as content so the same leading shifts the ink down
-			// without inflating the field beyond the font's native line height.
-			var contentHeight = fmt.lineHeight != null ? nativeLineHeight : ascent;
+			// An explicit lineHeight fixes the line box, but its content comes
+			// from the font-defined glyph tiles. Half-leading then centers that
+			// content without changing the requested line height.
+			var contentAscent = ascent;
+			var contentHeight = ascent;
+			if (fmt.lineHeight != null) {
+				var inferredAscent = Math.NEGATIVE_INFINITY;
+				var inferredDescent = Math.NEGATIVE_INFINITY;
+				var hasLineGlyph = false;
+				for (j in 0...line.length) {
+					var charFmt = line.formats[j];
+					var lineGlyph = charFmt.font.getGlyph(line.codes[j]);
+					if (lineGlyph == null)
+						continue;
+
+					hasLineGlyph = true;
+					var charScale = charFmt.emScale;
+					var charBase = charFmt.font.getBase() * charScale;
+					var charAscent = charBase - lineGlyph.yoffset * charScale;
+					var charDescent = (lineGlyph.yoffset + lineGlyph.height) * charScale - charBase;
+					if (charAscent > inferredAscent)
+						inferredAscent = charAscent;
+					if (charDescent > inferredDescent)
+						inferredDescent = charDescent;
+				}
+
+				if (hasLineGlyph) {
+					contentAscent = inferredAscent;
+					contentHeight = inferredAscent + inferredDescent;
+				} else {
+					contentAscent = Math.max(0, ascent);
+					contentHeight = contentAscent + Math.max(0, descent);
+				}
+			}
 			if (contentHeight <= 0)
 				contentHeight = nativeLineHeight;
 
-			// HTML-style half-leading: the line box is fixed by font metrics,
-			// and that leading moves the rendered glyphs away from both edges.
 			var leading = lineBoxHeight - contentHeight;
-			line.baseline = ascent + leading / 2;
+			line.baseline = contentAscent + leading / 2;
 			line.descent = lineBoxHeight - line.baseline;
 			line.height = lineBoxHeight;
 			totalHeight += lineBoxHeight;
