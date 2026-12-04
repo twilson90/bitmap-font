@@ -267,14 +267,14 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		if (fmt == null || fmt.font == null)
 			return 0;
 
-		if (fmt.lineHeight != null)
-			return fmt.lineHeight;
-
 		var s = fmt.emScale;
 		var nativeLineHeight = fmt.font.lineHeight * s;
 		var ascent = fmt.font.getBase() * s;
 		var descent = Math.max(0, nativeLineHeight - ascent);
-		return ascent + descent;
+		var lineHeight = ascent + descent;
+		if (fmt.lineHeight != null && fmt.lineHeight > 0)
+			lineHeight += fmt.lineHeight - fmt.size;
+		return lineHeight;
 	}
 
 	/** Character iteration → lines, __textWidth, __textHeight, line ascent/descent. */
@@ -462,8 +462,8 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			}
 
 			var naturalBaseline = ascent + descent / 2;
-			if (fmt.lineHeight != null && lineBoxHeight > 0)
-				naturalBaseline += (lineBoxHeight - fmt.size) / 2;
+			if (fmt.lineHeight != null && fmt.lineHeight > 0)
+				naturalBaseline += (lineBoxHeight - (ascent + descent)) / 2;
 
 			line.baseline = naturalBaseline;
 			line.descent = lineBoxHeight - line.baseline;

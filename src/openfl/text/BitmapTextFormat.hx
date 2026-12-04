@@ -36,7 +36,7 @@ class BitmapTextFormat {
 	/** Extra spacing between lines (in scaled pixels). */
 	public var lineSpacing:Float = 0.0;
 
-	/** Explicit line box height (in scaled pixels). Zero uses the font's native line height. */
+	/** CSS-style line height. Equal to size means no extra leading; larger values add half the difference above and below each line. */
 	public var lineHeight:Null<Float> = null;
 
 	/** Number of space glyphs a tab character expands to. */
