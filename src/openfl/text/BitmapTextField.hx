@@ -238,14 +238,14 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	}
 
 	private function __updateScrollRect():Void {
-		if (!autoWidth || !autoHeight) {
-			__clipRect.setTo(0, 0, Math.max(0, __fieldWidth), Math.max(0, __fieldHeight));
-			scrollRect = __clipRect;
-			__hasScrollRect = true;
-		} else if (__hasScrollRect) {
-			scrollRect = null;
-			__hasScrollRect = false;
-		}
+		// if (!autoWidth || !autoHeight) {
+		// 	__clipRect.setTo(0, 0, Math.max(0, __fieldWidth), Math.max(0, __fieldHeight));
+		// 	scrollRect = __clipRect;
+		// 	__hasScrollRect = true;
+		// } else if (__hasScrollRect) {
+		// 	scrollRect = null;
+		// 	__hasScrollRect = false;
+		// }
 	}
 
 	// ---- layout -------------------------------------------------------------
