@@ -22,6 +22,7 @@ import openfl.display.DisplayObjectShader;
 @:access(openfl.geom.ColorTransform)
 @:access(openfl.display.Tilemap)
 @:access(openfl.text.BitmapTextFormat)
+@:access(openfl.text.BitmapTextFieldLine)
 class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	private static var __defaultTextFormat:BitmapTextFormat;
 	private static var __tempColorTransform:ColorTransform = new ColorTransform();
@@ -263,59 +264,6 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		__updateScrollRect();
 	}
 
-	/** Effective HTML-like line box height for a format. */
-	private function __getLineBoxHeight(fmt:BitmapTextFormat):Float {
-		if (fmt == null || fmt.font == null)
-			return 0;
-
-		var s = fmt.emScale;
-		var nativeLineHeight = fmt.font.lineHeight * s;
-		var ascent = fmt.font.getBase() * s;
-		var descent = Math.max(0, nativeLineHeight - ascent);
-		var lineHeight = ascent + descent;
-		if (fmt.lineHeight != null && fmt.lineHeight > 0)
-			lineHeight += fmt.lineHeight - fmt.size;
-		return lineHeight;
-	}
-
-	/** Metrics for one line, derived from every format present on that line. */
-	private function __getLineMetrics(line:BitmapTextFieldLine):BitmapTextFieldLineMetrics {
-		var ascent = 0.0;
-		var descent = 0.0;
-		var leading = 0.0;
-		var lineSpacing = 0.0;
-		var hasExplicitLeading = false;
-
-		for (fmt in line.formats) {
-			if (fmt == null || fmt.font == null)
-				continue;
-
-			var s = fmt.emScale;
-			var fmtAscent = fmt.font.getBase() * s;
-			var fmtDescent = Math.max(0, fmt.font.lineHeight * s - fmtAscent);
-
-			if (fmtAscent > ascent)
-				ascent = fmtAscent;
-			if (fmtDescent > descent)
-				descent = fmtDescent;
-			if (fmt.lineSpacing > lineSpacing)
-				lineSpacing = fmt.lineSpacing;
-			if (fmt.lineHeight != null && fmt.lineHeight > 0) {
-				var fmtLeading = fmt.lineHeight - fmt.size;
-				if (!hasExplicitLeading || fmtLeading > leading)
-					leading = fmtLeading;
-				hasExplicitLeading = true;
-			}
-		}
-
-		return {
-			height: height,
-			baseline: ascent + descent / 2 + leading / 2,
-			descent: height - (ascent + descent / 2 + leading / 2),
-			lineSpacing: lineSpacing
-		};
-	}
-
 	/** Character iteration → lines, __textWidth, __textHeight, line ascent/descent. */
 	private function __rebuildLayout():Void {
 		__lines = [];
@@ -475,11 +423,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			if (visualWidth > __textWidth)
 				__textWidth = visualWidth;
 
-			var metrics = __getLineMetrics(line);
-			line.baseline = metrics.baseline;
-			line.descent = metrics.descent;
-			line.height = metrics.height;
-			line.lineSpacing = metrics.lineSpacing;
+			line.__getLineMetrics();
 			totalHeight += line.height;
 			if (i < __numLines - 1)
 				totalHeight += line.lineSpacing;
@@ -727,7 +671,9 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	}
 
 	private function __pushLine(line:BitmapTextFieldLine, width:Float, visualWidth:Float, wrapped:Bool = false):Void {
-		line.align = (line.formats.length > 0) ? line.formats[0].align : defaultTextFormat.align;
+		if (line.formats.length == 0)
+			line.formats.push(defaultTextFormat);
+		line.align = line.formats[0].align;
 		line.wrapped = wrapped;
 		__lines.push(line);
 		__lineWidths.push(width);
@@ -796,9 +742,11 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 		var usedFormats:Array<BitmapTextFormat> = [];
 		for (line in __lines)
-			for (fmt in line.formats)
+			for (j in 0...line.length) {
+				var fmt = line.formats[j];
 				if (usedFormats.indexOf(fmt) == -1)
 					usedFormats.push(fmt);
+			}
 
 		// Drop tilemaps for formats no longer in use.
 		var toRemove:Array<BitmapTextFormat> = [];
@@ -1099,7 +1047,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		__updateLayout();
 		var bounds = Rectangle.__pool.get();
 		// Use the true visual bounds (which are at least as large as fieldWidth)
-		bounds.setTo(0, 0, Math.max(__fieldWidth, __inkWidth), Math.max(__fieldHeight, __inkHeight));
+		bounds.setTo(0, 0, __fieldWidth, __fieldHeight);
 		if (matrix != null)
 			bounds.__transform(bounds, matrix);
 		rect.__expand(bounds.x, bounds.y, bounds.width, bounds.height);
@@ -1121,14 +1069,6 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	}
 }
 
-/** Line metrics derived from the formats present on a single line. */
-private typedef BitmapTextFieldLineMetrics = {
-	var height:Float;
-	var baseline:Float;
-	var descent:Float;
-	var lineSpacing:Float;
-}
-
 @:noCompletion class BitmapTextFieldLine {
 	public var codes:Array<Int> = [];
 	public var formats:Array<BitmapTextFormat> = [];
@@ -1146,6 +1086,54 @@ private typedef BitmapTextFieldLineMetrics = {
 
 	private inline function get_length():Int
 		return codes.length;
+
+	private function __getLineMetrics():Void {
+		var ascent = 0.0;
+		var descent = 0.0;
+		var visualAscent = 0.0;
+		var spacing = 0.0;
+		var explicitLineHeight:Null<Float> = null;
+
+		for (fmt in formats) {
+			if (fmt == null || fmt.font == null)
+				continue;
+
+			var s = fmt.emScale;
+			var fmtAscent = fmt.font.getBase() * s;
+			var fmtDescent = Math.max(0, fmt.font.lineHeight * s - fmtAscent);
+			var fmtVisualAscent = fmt.font.getMedianVisualAscent() * s;
+
+			if (fmtAscent > ascent)
+				ascent = fmtAscent;
+			if (fmtDescent > descent)
+				descent = fmtDescent;
+			if (fmtVisualAscent > visualAscent)
+				visualAscent = fmtVisualAscent;
+			if (fmt.lineSpacing > spacing)
+				spacing = fmt.lineSpacing;
+			if (fmt.lineHeight != null && fmt.lineHeight > 0) {
+				if (explicitLineHeight == null || fmt.lineHeight > explicitLineHeight)
+					explicitLineHeight = fmt.lineHeight;
+			}
+		}
+
+		var nativeHeight = ascent + descent;
+		var lineHeight = (explicitLineHeight != null && explicitLineHeight > 0) ? explicitLineHeight : nativeHeight;
+		if (lineHeight <= 0)
+			lineHeight = ascent;
+		if (lineHeight <= 0)
+			lineHeight = 0;
+
+		if (visualAscent <= 0)
+			visualAscent = ascent;
+		if (visualAscent < 0)
+			visualAscent = 0;
+
+		this.height = lineHeight;
+		this.baseline = (lineHeight + visualAscent) / 2;
+		this.descent = lineHeight - this.baseline;
+		this.lineSpacing = spacing;
+	}
 
 	public inline function add(code:Int, fmt:BitmapTextFormat):Void {
 		codes.push(code);

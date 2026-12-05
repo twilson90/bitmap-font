@@ -30,6 +30,7 @@ class BitmapFont {
 	private static var _fonts:Map<String, BitmapFont> = new Map<String, BitmapFont>();
 
 	private var _kernings:Map<Int, Int> = new Map<Int, Int>();
+	private var __medianVisualAscent:Null<Float> = null;
 
 	public var size(default, null):Int = 0;
 	public var lineHeight(default, null):Int = 0;
@@ -499,6 +500,8 @@ class BitmapFont {
 	 * @param	xAdvance		How much cursor will jump after this glyph.
 	 */
 	private function __addGlyph(charCode:Int, frame:Rectangle, offsetX:Int = 0, offsetY:Int = 0, xAdvance:Int = 0):BitmapFontGlyph {
+		__medianVisualAscent = null;
+
 		if (frame.width == 0 || frame.height == 0 || glyphs.get(charCode) != null)
 			return null;
 
@@ -526,6 +529,47 @@ class BitmapFont {
 			return null;
 		g = glyphs.get("□".code);
 		return g;
+	}
+
+	private static function __sortFloats(a:Float, b:Float):Int {
+		if (a < b)
+			return -1;
+		if (a > b)
+			return 1;
+		return 0;
+	}
+
+	public function getMedianVisualAscent():Float {
+		if (__medianVisualAscent != null)
+			return __medianVisualAscent;
+
+		var visualAscents:Array<Float> = [];
+		if (glyphs != null) {
+			for (glyph in glyphs) {
+				if (glyph == null || glyph.rect == null)
+					continue;
+				if (glyph.width <= 0 || glyph.height <= 0)
+					continue;
+
+				var ascent = getBase() - (glyph.yoffset + paddingY);
+				if (ascent > 0)
+					visualAscents.push(ascent);
+			}
+		}
+
+		if (visualAscents.length == 0) {
+			__medianVisualAscent = getBase();
+			return __medianVisualAscent;
+		}
+
+		visualAscents.sort(BitmapFont.__sortFloats);
+		var mid = visualAscents.length >> 1;
+		if ((visualAscents.length & 1) == 1)
+			__medianVisualAscent = visualAscents[mid];
+		else
+			__medianVisualAscent = (visualAscents[mid - 1] + visualAscents[mid]) / 2;
+
+		return __medianVisualAscent;
 	}
 
 	public inline function getBase():Int
