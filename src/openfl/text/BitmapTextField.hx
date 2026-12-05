@@ -457,7 +457,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		}
 
 		if (__numLines > 0) {
-			var oy = switch (firstFmt.alignVertical) {
+			var oy = switch (firstFmt.verticalAlign) {
 				case MIDDLE: (__fieldHeight - __textHeight) / 2;
 				case BOTTOM: __fieldHeight - p - __textHeight;
 				default: p;
@@ -1088,8 +1088,8 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		return codes.length;
 
 	private function __getLineMetrics():Void {
-		var fallbackAscent = 0.0;
-		var visualAscent = 0.0;
+		var fallbackAbove = 0.0;
+		var above = 0.0;
 		var spacing = 0.0;
 		var requestedHeight:Null<Float> = null;
 
@@ -1098,14 +1098,18 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 				continue;
 
 			var s = fmt.emScale;
-			var fmtFallbackAscent = fmt.font.getBase() * s;
-			var fmtVisualAscent = fmt.font.getMedianVisualAscent() * s;
 			var fmtLineHeight = (fmt.lineHeight != null && fmt.lineHeight > 0) ? fmt.lineHeight : fmt.size;
+			var ascent = fmt.font.getMedianVisualAscent() * s;
+			var descent = fmt.font.getMedianVisualDescent() * s;
+			var contentHeight = ascent + descent;
+			var leading = fmtLineHeight - contentHeight;
+			var fmtAbove = ascent + leading / 2;
+			var fmtFallbackAbove = fmt.font.getBase() * s;
 
-			if (fmtFallbackAscent > fallbackAscent)
-				fallbackAscent = fmtFallbackAscent;
-			if (fmtVisualAscent > visualAscent)
-				visualAscent = fmtVisualAscent;
+			if (fmtFallbackAbove > fallbackAbove)
+				fallbackAbove = fmtFallbackAbove;
+			if (fmtAbove > above)
+				above = fmtAbove;
 			if (fmt.lineSpacing > spacing)
 				spacing = fmt.lineSpacing;
 			if (requestedHeight == null || fmtLineHeight > requestedHeight)
@@ -1114,20 +1118,20 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 		var lineHeight = (requestedHeight != null && requestedHeight > 0) ? requestedHeight : 0;
 		if (lineHeight <= 0)
-			lineHeight = visualAscent;
+			lineHeight = above;
 		if (lineHeight <= 0)
-			lineHeight = fallbackAscent;
+			lineHeight = fallbackAbove;
 		if (lineHeight <= 0)
 			lineHeight = 0;
 
-		if (visualAscent <= 0)
-			visualAscent = fallbackAscent;
-		if (visualAscent < 0)
-			visualAscent = 0;
+		if (above <= 0)
+			above = fallbackAbove;
+		if (above < 0)
+			above = 0;
 
 		this.height = lineHeight;
-		this.baseline = (lineHeight + visualAscent) / 2;
-		this.descent = lineHeight - this.baseline;
+		this.baseline = above;
+		this.descent = lineHeight - above;
 		this.lineSpacing = spacing;
 	}
 

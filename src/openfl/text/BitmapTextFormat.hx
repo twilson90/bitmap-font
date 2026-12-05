@@ -20,7 +20,7 @@ class BitmapTextFormat {
 	public var align:BitmapTextFieldAlign = LEFT;
 
 	/** Vertical alignment: TOP, MIDDLE or BOTTOM. */
-	public var alignVertical:BitmapTextFieldAlignVertical = MIDDLE;
+	public var verticalAlign:BitmapTextFieldVerticalAlign = BASELINE;
 
 	/** Text tint color, or null to use the font's native colors. */
 	public var color:Null<UInt> = null;
@@ -71,14 +71,14 @@ class BitmapTextFormat {
 	}
 
 	public function new(?font:BitmapFont, ?size:Float = 12.0, ?textColor:Null<UInt> = null, ?align:BitmapTextFieldAlign = LEFT,
-			?alignVertical:BitmapTextFieldAlignVertical = TOP, ?kerning:Bool = true, ?letterSpacing:Float = 0.0, ?lineSpacing:Float = 0.0,
+			?verticalAlign:BitmapTextFieldVerticalAlign = TOP, ?kerning:Bool = true, ?letterSpacing:Float = 0.0, ?lineSpacing:Float = 0.0,
 			?lineHeight:Float = null) {
 		var isDefault = font == null;
 		this.font = isDefault ? BitmapFont.getDefaultFont() : font;
 		this.size = isDefault ? 7 : size;
 		this.color = textColor;
 		this.align = align;
-		this.alignVertical = alignVertical;
+		this.verticalAlign = verticalAlign;
 		this.kerning = kerning;
 		this.letterSpacing = letterSpacing;
 		this.lineSpacing = lineSpacing;
@@ -93,7 +93,7 @@ class BitmapTextFormat {
 		copy.size = size;
 		copy.color = color;
 		copy.align = align;
-		copy.alignVertical = alignVertical;
+		copy.verticalAlign = verticalAlign;
 		copy.kerning = kerning;
 		copy.letterSpacing = letterSpacing;
 		copy.lineSpacing = lineSpacing;
@@ -118,7 +118,7 @@ class BitmapTextFormat {
 			&& size == other.size
 			&& color == other.color
 			&& align == other.align
-			&& alignVertical == other.alignVertical
+			&& verticalAlign == other.verticalAlign
 			&& kerning == other.kerning
 			&& letterSpacing == other.letterSpacing
 			&& lineSpacing == other.lineSpacing

@@ -31,6 +31,7 @@ class BitmapFont {
 
 	private var _kernings:Map<Int, Int> = new Map<Int, Int>();
 	private var __medianVisualAscent:Null<Float> = null;
+	private var __medianVisualDescent:Null<Float> = null;
 
 	public var size(default, null):Int = 0;
 	public var lineHeight(default, null):Int = 0;
@@ -501,6 +502,7 @@ class BitmapFont {
 	 */
 	private function __addGlyph(charCode:Int, frame:Rectangle, offsetX:Int = 0, offsetY:Int = 0, xAdvance:Int = 0):BitmapFontGlyph {
 		__medianVisualAscent = null;
+		__medianVisualDescent = null;
 
 		if (frame.width == 0 || frame.height == 0 || glyphs.get(charCode) != null)
 			return null;
@@ -539,11 +541,13 @@ class BitmapFont {
 		return 0;
 	}
 
-	public function getMedianVisualAscent():Float {
-		if (__medianVisualAscent != null)
-			return __medianVisualAscent;
+	private function __getMedianVisualMetric(useAscent:Bool):Float {
+		var cached = useAscent ? __medianVisualAscent : __medianVisualDescent;
+		if (cached != null)
+			return cached;
 
-		var visualAscents:Array<Float> = [];
+		var values:Array<Float> = [];
+		var base = getBase();
 		if (glyphs != null) {
 			for (glyph in glyphs) {
 				if (glyph == null || glyph.rect == null)
@@ -551,26 +555,35 @@ class BitmapFont {
 				if (glyph.width <= 0 || glyph.height <= 0)
 					continue;
 
-				var ascent = getBase() - (glyph.yoffset + paddingY);
-				if (ascent > 0)
-					visualAscents.push(ascent);
+				var value = useAscent
+					? base - (glyph.yoffset + paddingY)
+					: (glyph.yoffset + glyph.height - paddingY) - base;
+				if (value > 0)
+					values.push(value);
 			}
 		}
 
-		if (visualAscents.length == 0) {
-			__medianVisualAscent = getBase();
-			return __medianVisualAscent;
+		var result:Float = base;
+		if (values.length > 0) {
+			values.sort(BitmapFont.__sortFloats);
+			var mid = values.length >> 1;
+			result = (values.length & 1) == 1
+				? values[mid]
+				: (values[mid - 1] + values[mid]) / 2;
 		}
 
-		visualAscents.sort(BitmapFont.__sortFloats);
-		var mid = visualAscents.length >> 1;
-		if ((visualAscents.length & 1) == 1)
-			__medianVisualAscent = visualAscents[mid];
+		if (useAscent)
+			__medianVisualAscent = result;
 		else
-			__medianVisualAscent = (visualAscents[mid - 1] + visualAscents[mid]) / 2;
-
-		return __medianVisualAscent;
+			__medianVisualDescent = result;
+		return result;
 	}
+
+	public function getMedianVisualAscent():Float
+		return __getMedianVisualMetric(true);
+
+	public function getMedianVisualDescent():Float
+		return __getMedianVisualMetric(false);
 
 	public inline function getBase():Int
 		return base ?? lineHeight;
