@@ -172,9 +172,9 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 		var len = text.length;
 		if (beginIndex < 0)
-			beginIndex = endIndex;
-		else if (endIndex < 0)
-			endIndex = beginIndex;
+			beginIndex = 0;
+		if (endIndex < 0)
+			endIndex = len;
 		if (beginIndex > endIndex) {
 			var t = beginIndex;
 			beginIndex = endIndex;
@@ -182,14 +182,14 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		}
 		if (beginIndex < 0)
 			beginIndex = 0;
-		if (endIndex >= len)
-			endIndex = len - 1;
+		if (endIndex > len)
+			endIndex = len;
 		if (beginIndex > endIndex)
 			return; // empty text, empty range, fully out of bounds
 
 		var fmt = value.clone();
 		var a = beginIndex;
-		var b = endIndex + 1; // half-open
+		var b = endIndex; // exclusive
 
 		// Truncate / split any ranges that overlap [a, b).
 		var next:Array<BitmapTextFormatRange> = [];
