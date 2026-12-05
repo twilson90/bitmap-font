@@ -748,8 +748,40 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		if (!__tilemapDirty)
 			return;
 
-		var tw = Math.ceil(__inkWidth) + 2 * TILEMAP_PADDING;
-		var th = Math.ceil(__inkHeight) + 2 * TILEMAP_PADDING;
+		// Tilemaps must cover the full rect of every placed tile, not just the
+		// text layout bounds. Special glyphs can extend well outside the line box.
+		var tileMinX = Math.POSITIVE_INFINITY;
+		var tileMinY = Math.POSITIVE_INFINITY;
+		var tileMaxX = Math.NEGATIVE_INFINITY;
+		var tileMaxY = Math.NEGATIVE_INFINITY;
+		for (line in __lines) {
+			for (j in 0...line.length) {
+				var glyph = line.formats[j].font.getGlyph(line.codes[j]);
+				if (glyph == null)
+					continue;
+				var s = line.formats[j].emScale;
+				var x = line.xs[j];
+				var y = line.ys[j];
+				var right = x + glyph.width * s;
+				var bottom = y + glyph.height * s;
+				if (x < tileMinX)
+					tileMinX = x;
+				if (y < tileMinY)
+					tileMinY = y;
+				if (right > tileMaxX)
+					tileMaxX = right;
+				if (bottom > tileMaxY)
+					tileMaxY = bottom;
+			}
+		}
+		if (tileMinX == Math.POSITIVE_INFINITY) {
+			tileMinX = 0;
+			tileMinY = 0;
+			tileMaxX = 0;
+			tileMaxY = 0;
+		}
+		var tw = Math.ceil(tileMaxX - tileMinX) + 2 * TILEMAP_PADDING;
+		var th = Math.ceil(tileMaxY - tileMinY) + 2 * TILEMAP_PADDING;
 
 		var usedFormats:Array<BitmapTextFormat> = [];
 		for (line in __lines)
@@ -794,8 +826,8 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 				tm.width = tw;
 				tm.height = th;
 			}
-			tm.x = -TILEMAP_PADDING;
-			tm.y = -TILEMAP_PADDING;
+			tm.x = tileMinX - TILEMAP_PADDING;
+			tm.y = tileMinY - TILEMAP_PADDING;
 			tm.pixelSnapping = NEVER;
 			tm.smoothing = __isDF(fmt) ? true : fmt.smoothing;
 		}
@@ -810,8 +842,8 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 				if (glyph != null && tm != null) {
 					var tile = new Tile(glyph.tileID);
-					tile.x = line.xs[j] + TILEMAP_PADDING;
-					tile.y = line.ys[j] + TILEMAP_PADDING;
+					tile.x = line.xs[j] - tileMinX + TILEMAP_PADDING;
+					tile.y = line.ys[j] - tileMinY + TILEMAP_PADDING;
 					tile.scaleX = tile.scaleY = fmt.emScale;
 					tm.addTile(tile);
 				}
