@@ -278,6 +278,44 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		return lineHeight;
 	}
 
+	/** Metrics for one line, derived from every format present on that line. */
+	private function __getLineMetrics(line:BitmapTextFieldLine):BitmapTextFieldLineMetrics {
+		var ascent = 0.0;
+		var descent = 0.0;
+		var leading = 0.0;
+		var lineSpacing = 0.0;
+		var hasExplicitLeading = false;
+
+		for (fmt in line.formats) {
+			if (fmt == null || fmt.font == null)
+				continue;
+
+			var s = fmt.emScale;
+			var fmtAscent = fmt.font.getBase() * s;
+			var fmtDescent = Math.max(0, fmt.font.lineHeight * s - fmtAscent);
+
+			if (fmtAscent > ascent)
+				ascent = fmtAscent;
+			if (fmtDescent > descent)
+				descent = fmtDescent;
+			if (fmt.lineSpacing > lineSpacing)
+				lineSpacing = fmt.lineSpacing;
+			if (fmt.lineHeight != null && fmt.lineHeight > 0) {
+				var fmtLeading = fmt.lineHeight - fmt.size;
+				if (!hasExplicitLeading || fmtLeading > leading)
+					leading = fmtLeading;
+				hasExplicitLeading = true;
+			}
+		}
+
+		return {
+			height: height,
+			baseline: ascent + descent / 2 + leading / 2,
+			descent: height - (ascent + descent / 2 + leading / 2),
+			lineSpacing: lineSpacing
+		};
+	}
+
 	/** Character iteration → lines, __textWidth, __textHeight, line ascent/descent. */
 	private function __rebuildLayout():Void {
 		__lines = [];
@@ -437,41 +475,14 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			if (visualWidth > __textWidth)
 				__textWidth = visualWidth;
 
-			// A field has one line grid: the default format owns line metrics.
-			// This keeps " " and "ASJHGASJDHG" at the same height and baseline.
-			var fmt = defaultTextFormat;
-			var s = fmt.emScale;
-			var nativeLineHeight = fmt.font.lineHeight * s;
-			var lineBoxHeight = __getLineBoxHeight(fmt);
-			if (lineBoxHeight <= 0) {
-				lineBoxHeight = nativeLineHeight;
-			}
-
-			// CSS-like line layout: the font's natural metrics place the baseline
-			// without an explicit lineHeight. An explicit lineHeight adds only
-			// half of (lineHeight - fontSize) above and below that natural line.
-			var b = fmt.font.getBase() * s;
-			var ascent = b;
-			var descent = Math.max(0, nativeLineHeight - ascent);
-			if (ascent + descent <= 0) {
-				ascent = defaultTextFormat.font.getBase() * defaultTextFormat.emScale;
-				descent = Math.max(0, nativeLineHeight - ascent);
-			}
-			if (ascent + descent <= 0) {
-				ascent = 0;
-				descent = 0;
-			}
-
-			var naturalBaseline = ascent + descent / 2;
-			if (fmt.lineHeight != null && fmt.lineHeight > 0)
-				naturalBaseline += (lineBoxHeight - (ascent + descent)) / 2;
-
-			line.baseline = naturalBaseline;
-			line.descent = lineBoxHeight - line.baseline;
-			line.height = lineBoxHeight;
-			totalHeight += lineBoxHeight;
+			var metrics = __getLineMetrics(line);
+			line.baseline = metrics.baseline;
+			line.descent = metrics.descent;
+			line.height = metrics.height;
+			line.lineSpacing = metrics.lineSpacing;
+			totalHeight += line.height;
 			if (i < __numLines - 1)
-				totalHeight += defaultTextFormat.lineSpacing;
+				totalHeight += line.lineSpacing;
 		}
 
 		__textHeight = totalHeight;
@@ -630,7 +641,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 					prevFmt = fmt;
 				}
 
-				oy += line.height + defaultTextFormat.lineSpacing;
+				oy += line.height + line.lineSpacing;
 			}
 		}
 
@@ -1110,6 +1121,14 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	}
 }
 
+/** Line metrics derived from the formats present on a single line. */
+private typedef BitmapTextFieldLineMetrics = {
+	var height:Float;
+	var baseline:Float;
+	var descent:Float;
+	var lineSpacing:Float;
+}
+
 @:noCompletion class BitmapTextFieldLine {
 	public var codes:Array<Int> = [];
 	public var formats:Array<BitmapTextFormat> = [];
@@ -1118,6 +1137,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	public var height:Float = 0;
 	public var baseline:Float = 0; // distance from line top to baseline
 	public var descent:Float = 0; // distance from baseline to line bottom
+	public var lineSpacing:Float = 0;
 	public var align:BitmapTextFieldAlign = LEFT;
 	public var wrapped:Bool = false;
 	public var length(get, never):Int;
