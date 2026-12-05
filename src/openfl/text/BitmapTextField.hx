@@ -1089,7 +1089,8 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 
 	private function __getLineMetrics():Void {
 		var fallbackAbove = 0.0;
-		var above = 0.0;
+		var maxAbove = 0.0;
+		var maxBelow = 0.0;
 		var spacing = 0.0;
 		var requestedHeight:Null<Float> = null;
 
@@ -1103,35 +1104,41 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			var descent = fmt.font.getMedianVisualDescent() * s;
 			var contentHeight = ascent + descent;
 			var leading = fmtLineHeight - contentHeight;
-			var fmtAbove = ascent + leading / 2;
+			var above = ascent + leading / 2;
+			var below = descent + leading / 2;
 			var fmtFallbackAbove = fmt.font.getBase() * s;
 
 			if (fmtFallbackAbove > fallbackAbove)
 				fallbackAbove = fmtFallbackAbove;
-			if (fmtAbove > above)
-				above = fmtAbove;
+			if (above > maxAbove)
+				maxAbove = above;
+			if (below > maxBelow)
+				maxBelow = below;
 			if (fmt.lineSpacing > spacing)
 				spacing = fmt.lineSpacing;
 			if (requestedHeight == null || fmtLineHeight > requestedHeight)
 				requestedHeight = fmtLineHeight;
 		}
 
-		var lineHeight = (requestedHeight != null && requestedHeight > 0) ? requestedHeight : 0;
-		if (lineHeight <= 0)
-			lineHeight = above;
+		var preferredHeight = (requestedHeight != null && requestedHeight > 0) ? requestedHeight : 0;
+		if (maxAbove <= 0 && maxBelow <= 0)
+			maxAbove = fallbackAbove;
+
+		var naturalHeight = maxAbove + maxBelow;
+		var lineHeight = naturalHeight > preferredHeight ? naturalHeight : preferredHeight;
 		if (lineHeight <= 0)
 			lineHeight = fallbackAbove;
 		if (lineHeight <= 0)
 			lineHeight = 0;
 
-		if (above <= 0)
-			above = fallbackAbove;
-		if (above < 0)
-			above = 0;
+		if (maxAbove <= 0)
+			maxAbove = fallbackAbove;
+		if (maxAbove < 0)
+			maxAbove = 0;
 
 		this.height = lineHeight;
-		this.baseline = above;
-		this.descent = lineHeight - above;
+		this.baseline = maxAbove;
+		this.descent = lineHeight - maxAbove;
 		this.lineSpacing = spacing;
 	}
 
