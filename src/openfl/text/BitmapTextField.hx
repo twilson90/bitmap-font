@@ -1088,44 +1088,40 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		return codes.length;
 
 	private function __getLineMetrics():Void {
-		var ascent = 0.0;
-		var descent = 0.0;
+		var fallbackAscent = 0.0;
 		var visualAscent = 0.0;
 		var spacing = 0.0;
-		var explicitLineHeight:Null<Float> = null;
+		var requestedHeight:Null<Float> = null;
 
 		for (fmt in formats) {
 			if (fmt == null || fmt.font == null)
 				continue;
 
 			var s = fmt.emScale;
-			var fmtAscent = fmt.font.getBase() * s;
-			var fmtDescent = Math.max(0, fmt.font.lineHeight * s - fmtAscent);
+			var fmtFallbackAscent = fmt.font.getBase() * s;
 			var fmtVisualAscent = fmt.font.getMedianVisualAscent() * s;
+			var fmtLineHeight = (fmt.lineHeight != null && fmt.lineHeight > 0) ? fmt.lineHeight : fmt.size;
 
-			if (fmtAscent > ascent)
-				ascent = fmtAscent;
-			if (fmtDescent > descent)
-				descent = fmtDescent;
+			if (fmtFallbackAscent > fallbackAscent)
+				fallbackAscent = fmtFallbackAscent;
 			if (fmtVisualAscent > visualAscent)
 				visualAscent = fmtVisualAscent;
 			if (fmt.lineSpacing > spacing)
 				spacing = fmt.lineSpacing;
-			if (fmt.lineHeight != null && fmt.lineHeight > 0) {
-				if (explicitLineHeight == null || fmt.lineHeight > explicitLineHeight)
-					explicitLineHeight = fmt.lineHeight;
-			}
+			if (requestedHeight == null || fmtLineHeight > requestedHeight)
+				requestedHeight = fmtLineHeight;
 		}
 
-		var nativeHeight = ascent + descent;
-		var lineHeight = (explicitLineHeight != null && explicitLineHeight > 0) ? explicitLineHeight : nativeHeight;
+		var lineHeight = (requestedHeight != null && requestedHeight > 0) ? requestedHeight : 0;
 		if (lineHeight <= 0)
-			lineHeight = ascent;
+			lineHeight = visualAscent;
+		if (lineHeight <= 0)
+			lineHeight = fallbackAscent;
 		if (lineHeight <= 0)
 			lineHeight = 0;
 
 		if (visualAscent <= 0)
-			visualAscent = ascent;
+			visualAscent = fallbackAscent;
 		if (visualAscent < 0)
 			visualAscent = 0;
 
