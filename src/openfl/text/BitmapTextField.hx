@@ -60,6 +60,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	private var __textFormatRanges:Array<BitmapTextFormatRange> = [];
 
 	public var defaultTextFormat(default, set):BitmapTextFormat;
+	public var strutFormat(default, set):Null<BitmapTextFormat> = null;
 
 	public var text(default, set):String = "";
 	public var wrap(default, set):BitmapTextFieldWrapMode = NONE;
@@ -127,6 +128,21 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 		__layoutDirty = true;
 		__tilemapDirty = true;
 		return clone;
+	}
+
+	private function set_strutFormat(value:Null<BitmapTextFormat>):Null<BitmapTextFormat> {
+		if (value == null) {
+			if (strutFormat == null)
+				return null;
+			strutFormat = null;
+		} else {
+			if (strutFormat != null && strutFormat.equals(value))
+				return strutFormat;
+			strutFormat = value.clone();
+		}
+		__layoutDirty = true;
+		__tilemapDirty = true;
+		return strutFormat;
 	}
 
 	// ---- text format ranges -------------------------------------------------
@@ -423,7 +439,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 			if (visualWidth > __textWidth)
 				__textWidth = visualWidth;
 
-			line.__getLineMetrics();
+			line.__getLineMetrics(strutFormat);
 			totalHeight += line.height;
 			if (i < __numLines - 1)
 				totalHeight += line.lineSpacing;
@@ -1087,7 +1103,7 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 	private inline function get_length():Int
 		return codes.length;
 
-	private function __getLineMetrics():Void {
+	private function __getLineMetrics(strutFormat:Null<BitmapTextFormat>):Void {
 		var fallbackAbove = 0.0;
 		var maxAbove = 0.0;
 		var maxBelow = 0.0;
@@ -1116,6 +1132,29 @@ class BitmapTextField extends Sprite #if flash implements IDisplayObject #end {
 				maxBelow = below;
 			if (fmt.lineSpacing > spacing)
 				spacing = fmt.lineSpacing;
+			if (requestedHeight == null || fmtLineHeight > requestedHeight)
+				requestedHeight = fmtLineHeight;
+		}
+
+		if (strutFormat != null && strutFormat.font != null) {
+			var s = strutFormat.emScale;
+			var fmtLineHeight = (strutFormat.lineHeight != null && strutFormat.lineHeight > 0) ? strutFormat.lineHeight : strutFormat.size;
+			var ascent = strutFormat.font.getMedianVisualAscent() * s;
+			var descent = strutFormat.font.getMedianVisualDescent() * s;
+			var contentHeight = ascent + descent;
+			var leading = fmtLineHeight - contentHeight;
+			var above = ascent + leading / 2;
+			var below = descent + leading / 2;
+			var fmtFallbackAbove = strutFormat.font.getBase() * s;
+
+			if (fmtFallbackAbove > fallbackAbove)
+				fallbackAbove = fmtFallbackAbove;
+			if (above > maxAbove)
+				maxAbove = above;
+			if (below > maxBelow)
+				maxBelow = below;
+			if (strutFormat.lineSpacing > spacing)
+				spacing = strutFormat.lineSpacing;
 			if (requestedHeight == null || fmtLineHeight > requestedHeight)
 				requestedHeight = fmtLineHeight;
 		}
